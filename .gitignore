@@ -1,0 +1,12 @@
+# Ignore large LiDAR datasets and packaged archives
+*.las
+*.LAS
+*.laz
+*.LAZ
+*.zip
+
+# Python & OS clutter
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiDAR Bare-Earth Fly-Through Viewer</title>
+  <meta name="theme-color" content="#0b1017" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+  <canvas id="overlay-2d" class="overlay-2d"></canvas>
+
+  <!-- Full-window drag overlay when dragging .las files anywhere over the page -->
+  <div id="window-drop-overlay" class="window-drop-overlay hidden">
+    <div class="window-drop-card">
+      <div class="drop-icon">⬇</div>
+      <div class="window-drop-title">Drop .las tiles to load into scene</div>
+      <div class="window-drop-sub">Multiple tiles stitch automatically in real-world coordinates</div>
+    </div>
+  </div>
+
+  <!-- Centered landing drop zone (shown while 0 tiles are loaded) -->
+  <div id="empty-state" class="empty-state">
+    <div id="hero-dropzone" class="hero-dropzone" tabindex="0" role="button" aria-label="Drop LAS files here or click to browse">
+      <div class="hero-badge">BARE-EARTH LIDAR VIEWER</div>
+      <div class="hero-icon">
+        <svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M8 34l10-12 8 8 6-7 8 11H8z" stroke-linejoin="round"/>
+          <path d="M24 6v14m0 0l-5-5m5 5l5-5" stroke-linecap="round" stroke-linejoin="round"/>
+          <rect x="4" y="4" width="40" height="40" rx="10" stroke-opacity="0.35"/>
+        </svg>
+      </div>
+      <h1>Drop <code>.las</code> LiDAR files here</h1>
+      <p>or <span class="browse-link">click to browse</span> (supports 1–6+ tiles, auto-strips trees &amp; noise)</p>
+      <p style="margin-top:6px;font-size:11.5px;color:#6ee7b7;">🔒 100% local in your browser — files never leave your device</p>
+
+      <div class="hero-options" onclick="event.stopPropagation()">
+        <label class="mode-pill">
+          <span>Import:</span>
+          <select id="hero-import-mode">
+            <option value="bare_earth_plus_canopy" selected>Bare Earth + Toggleable Trees</option>
+            <option value="bare_earth_only">Strict Bare Earth Only (Lowest RAM)</option>
+            <option value="full_all">Full Ground + Full Trees (100%)</option>
+          </select>
+        </label>
+        <label class="mode-pill">
+          <span>2D TIN:</span>
+          <select id="hero-dem-res">
+            <option value="ultra" selected>Ultra 0.5 ft (2500px)</option>
+            <option value="fast">Fast 1.0 ft (1250px)</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="hero-local-files" class="local-files-section hidden" onclick="event.stopPropagation()">
+        <div class="local-files-label">Detected in local folder (one-click load):</div>
+        <div id="hero-local-chips" class="local-chips"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden multi-file input shared by hero dropzone & sidebar dropzone -->
+  <input id="file-input" type="file" accept=".las,.LAS" multiple hidden />
+
+  <!-- Top-left sidebar toggle button when collapsed -->
+  <button id="sidebar-open-btn" class="floating-btn hidden" title="Show controls (H)">☰ Controls</button>
+
+  <!-- Main Control Sidebar -->
+  <aside id="sidebar" class="sidebar">
+    <div class="sidebar-header">
+      <div>
+        <div class="app-title-row">
+          <span class="app-title">LiDAR Fly-Through</span>
+          <span id="pwa-badge" class="pwa-badge hidden" title="Cached for offline use without Terminal">Offline OK</span>
+        </div>
+        <div id="crs-label" class="crs-subtitle">Drop .las tiles to begin</div>
+      </div>
+      <div class="header-actions">
+        <button id="btn-install-pwa" class="install-btn hidden" title="Install as standalone offline app">⬇ Install</button>
+        <button id="sidebar-close-btn" class="icon-btn" title="Hide panel (H)">✕</button>
+      </div>
+    </div>
+
+    <!-- Always-available Drag & Drop Zone -->
+    <div id="sidebar-dropzone" class="sidebar-dropzone" tabindex="0" role="button">
+      <div class="sdz-title">+ Drop <code>.las</code> files or click to add</div>
+      <div class="sdz-sub">Noise &amp; trees stripped automatically</div>
+    </div>
+
+    <!-- Primary Workspace Switcher: 3D Fly-Through vs 2D Hillshade / Slope -->
+    <div class="workspace-tabs">
+      <button id="tab-3d" class="ws-tab active" title="3D Bare-Earth Fly-Through (V)">✈ 3D Fly</button>
+      <button id="tab-2d" class="ws-tab" title="2D Hillshade & Slope Studio (V)">🗺 2D Hillshade</button>
+    </div>
+
+    <div class="control-row compact">
+      <label for="sidebar-import-mode">Import</label>
+      <select id="sidebar-import-mode">
+        <option value="bare_earth_plus_canopy" selected>Bare Earth + Trees Toggle</option>
+        <option value="bare_earth_only">Bare Earth Only (Low RAM)</option>
+        <option value="full_all">Full Ground + Full Trees</option>
+      </select>
+    </div>
+
+    <div class="control-row compact">
+      <label for="sidebar-dem-res">2D TIN</label>
+      <select id="sidebar-dem-res">
+        <option value="ultra" selected>Ultra 0.5 ft (2500px)</option>
+        <option value="fast">Fast 1.0 ft (1250px)</option>
+      </select>
+    </div>
+
+    <div id="sidebar-local-wrap" class="sidebar-local-wrap hidden">
+      <div class="section-mini-label">Local Folder Tiles</div>
+      <div id="sidebar-local-chips" class="local-chips"></div>
+    </div>
+
+    <!-- Loading progress bar -->
+    <div id="progress-box" class="progress-box hidden">
+      <div class="progress-top">
+        <span id="progress-name">Loading…</span>
+        <span id="progress-pct">0%</span>
+      </div>
+      <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+      <div id="progress-status" class="progress-status"></div>
+    </div>
+
+    <div class="sidebar-scroll">
+      <!-- 3D Mode Controls -->
+      <div id="controls-3d">
+      <!-- Layers -->
+      <section class="panel-section">
+        <div class="section-title">Layers &amp; Filtering</div>
+        <label class="toggle-row">
+          <input type="checkbox" id="chk-ground" checked />
+          <span>Bare Earth (Ground — Class 2)</span>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="chk-canopy" />
+          <span>Show Trees / Above Ground</span>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="chk-bounds" checked />
+          <span>Show Tile Outlines</span>
+        </label>
+      </section>
+
+      <!-- Visualization -->
+      <section class="panel-section">
+        <div class="section-title">Surface &amp; Colors</div>
+        <div class="control-row">
+          <label for="sel-surface">Surface</label>
+          <select id="sel-surface">
+            <option value="hybrid" selected>Polygons + Points (Filled)</option>
+            <option value="mesh">Solid Polygons Only (TIN)</option>
+            <option value="points">Points Only (Classic)</option>
+          </select>
+        </div>
+
+        <div class="control-row">
+          <label for="sel-color">Color</label>
+          <select id="sel-color">
+            <option value="0" selected>High-Contrast Relief</option>
+            <option value="1">Shaded Silver (TIN)</option>
+            <option value="2">Cividis (Blue-Gold)</option>
+            <option value="3">Elevation (Turbo Bright)</option>
+            <option value="4">Elevation + Intensity</option>
+            <option value="5">Intensity (Enhanced)</option>
+            <option value="6">Classification</option>
+          </select>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label"><span>Brightness</span><span id="val-brightness">112%</span></div>
+          <input type="range" id="rng-brightness" min="0.7" max="1.5" step="0.02" value="1.12" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label"><span>3D Sun Shading</span><span id="val-sun">100%</span></div>
+          <input type="range" id="rng-sun" min="0" max="1.4" step="0.05" value="1.0" />
+        </div>
+
+        <label class="toggle-row">
+          <input type="checkbox" id="chk-edl" checked />
+          <span>Eye-Dome Lighting (3D Relief)</span>
+        </label>
+
+        <div class="slider-row">
+          <div class="slider-label"><span>EDL Strength</span><span id="val-edl">0.65</span></div>
+          <input type="range" id="rng-edl" min="0" max="2.0" step="0.05" value="0.65" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label"><span>Point Size</span><span id="val-ptsize">2.5</span></div>
+          <input type="range" id="rng-ptsize" min="1.0" max="7.0" step="0.1" value="2.5" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>Z-Exaggeration</span>
+            <span id="val-zscale">1.0×</span>
+          </div>
+          <input type="range" id="rng-zscale" min="0.5" max="5.0" step="0.1" value="1.0" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label"><span>LOD Point Budget</span><span id="val-budget">3.0M</span></div>
+          <input type="range" id="rng-budget" min="0.5" max="8.0" step="0.25" value="3.0" />
+        </div>
+      </section>
+
+      <!-- Navigation -->
+      <section class="panel-section">
+        <div class="section-title">Navigation</div>
+        <div class="seg-group">
+          <button id="btn-mode-fly" class="seg-btn active" title="WASD + Mouse Look (F)">✈ Fly (F)</button>
+          <button id="btn-mode-orbit" class="seg-btn" title="Drag Orbit + Right-Drag Pan (O)">◎ Orbit (O)</button>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label"><span>Fly Speed</span><span id="val-speed">350</span></div>
+          <input type="range" id="rng-speed" min="20" max="2500" step="10" value="350" />
+        </div>
+
+        <div class="preset-grid">
+          <button id="btn-view-iso" class="mini-btn" title="Isometric 3D (2)">3D Iso</button>
+          <button id="btn-view-top" class="mini-btn" title="Top-Down Plan (1)">Top</button>
+          <button id="btn-view-low" class="mini-btn" title="Low Fly-In (3)">Low Fly</button>
+          <button id="btn-view-fit" class="mini-btn" title="Reset / Fit All (R)">Fit All</button>
+        </div>
+
+        <div class="tool-row">
+          <button id="btn-measure" class="mini-btn full" title="Click terrain points to inspect XYZ & measure distance (M)">
+            📏 Measure (M)
+          </button>
+          <button id="btn-pin-3d" class="mini-btn" title="Drop GPS waypoint pin on terrain (P)">📍 Pin (P)</button>
+          <button id="btn-clear-measure" class="mini-btn hidden" title="Clear measurement">Clear</button>
+        </div>
+      </section>
+      </div><!-- /controls-3d -->
+
+      <!-- 2D Hillshade & Slope Studio Controls -->
+      <div id="controls-2d" class="hidden">
+        <section class="panel-section">
+          <div class="section-title">Hillshade &amp; Slope Style</div>
+          <div class="control-row">
+            <label for="sel-hs-mode">Render</label>
+            <select id="sel-hs-mode">
+              <option value="0" selected>Classic Hillshade</option>
+              <option value="1">Multi-Directional Hillshade</option>
+              <option value="2">Inverted Slope (Earthworks)</option>
+              <option value="3">Hillshade + Slope Blend</option>
+              <option value="4">Local Relief Model (LRM)</option>
+              <option value="6">Red Relief Image Map (RRIM)</option>
+              <option value="5">Shaded Elevation (Relief)</option>
+            </select>
+          </div>
+          <div id="hs-dem-meta" class="dem-meta">Load .las tiles to build DEM</div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-title">Sun Lighting (Drag Dial)</div>
+          <div class="sun-dial-wrap">
+            <svg id="sun-dial" class="sun-dial" viewBox="0 0 120 120" width="112" height="112">
+              <circle cx="60" cy="60" r="52" class="dial-ring" />
+              <circle cx="60" cy="60" r="34" class="dial-inner" />
+              <circle cx="60" cy="60" r="16" class="dial-inner" />
+              <line x1="60" y1="8" x2="60" y2="112" class="dial-axis" />
+              <line x1="8" y1="60" x2="112" y2="60" class="dial-axis" />
+              <text x="60" y="18" text-anchor="middle" class="dial-lbl">N</text>
+              <text x="104" y="63" text-anchor="middle" class="dial-lbl">E</text>
+              <text x="60" y="109" text-anchor="middle" class="dial-lbl">S</text>
+              <text x="16" y="63" text-anchor="middle" class="dial-lbl">W</text>
+              <line id="sun-ray" x1="60" y1="60" x2="36" y2="36" class="sun-ray" />
+              <circle id="sun-dot" cx="36" cy="36" r="7" class="sun-dot" />
+            </svg>
+            <div class="sun-readout">
+              <div><span>Azimuth</span><b id="val-hs-az">315°</b></div>
+              <div><span>Altitude</span><b id="val-hs-alt">35°</b></div>
+              <button id="btn-hs-sun-reset" class="mini-btn" style="margin-top:6px;">Reset NW</button>
+            </div>
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label"><span>Sun Azimuth</span><span id="val-hs-az2">315°</span></div>
+            <input type="range" id="rng-hs-az" min="0" max="360" step="1" value="315" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label"><span>Sun Altitude</span><span id="val-hs-alt2">35°</span></div>
+            <input type="range" id="rng-hs-alt" min="5" max="85" step="1" value="35" />
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-title">Relief &amp; Contours</div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Z-Exaggeration</span><span id="val-hs-z">2.5×</span></div>
+            <input type="range" id="rng-hs-z" min="0.5" max="8.0" step="0.1" value="2.5" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label"><span>Contrast / Gain</span><span id="val-hs-contrast">1.30</span></div>
+            <input type="range" id="rng-hs-contrast" min="0.5" max="2.5" step="0.05" value="1.30" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label"><span>Denoise / Smooth</span><span id="val-hs-smooth">0%</span></div>
+            <input type="range" id="rng-hs-smooth" min="0" max="1" step="0.05" value="0" />
+          </div>
+
+          <div id="row-hs-lrm" class="slider-row hidden">
+            <div class="slider-label"><span>LRM Filter Radius</span><span id="val-hs-lrm">22 px</span></div>
+            <input type="range" id="rng-hs-lrm" min="6" max="48" step="2" value="22" />
+          </div>
+
+          <label class="toggle-row">
+            <input type="checkbox" id="chk-hs-contours" />
+            <span>Overlay Elevation Contours</span>
+          </label>
+          <div id="row-hs-cint" class="control-row hidden">
+            <label for="sel-hs-cint">Interval</label>
+            <select id="sel-hs-cint">
+              <option value="1">1 ft / m</option>
+              <option value="2">2 ft / m</option>
+              <option value="5" selected>5 ft / m</option>
+              <option value="10">10 ft / m</option>
+              <option value="20">20 ft / m</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-title">Measure, Pins &amp; 3D Jump</div>
+          <div class="tool-row" style="margin-bottom:6px;">
+            <button id="btn-measure-2d" class="mini-btn full" title="Click 2 points to measure & plot elevation cross-section (M)">
+              📏 Profile (M)
+            </button>
+            <button id="btn-pin-2d" class="mini-btn" title="Click map to drop GPS waypoint pin (P)">📍 Pin (P)</button>
+            <button id="btn-clear-measure-2d" class="mini-btn hidden" title="Clear line & profile">Clear</button>
+          </div>
+          <div class="tool-row" style="margin-bottom:6px;">
+            <button id="btn-fly-here" class="mini-btn full" title="Jump into 3D Fly-Through right above current 2D center (or right-click anywhere on map)">
+              ✈ Fly Here in 3D
+            </button>
+            <button id="btn-blink-2d" class="mini-btn" title="Flip between last two 2D styles (Space)">⚡ Flip (Space)</button>
+          </div>
+          <div class="dem-meta" style="margin-bottom:8px;">Right-click map: Fly Here in 3D · Space: Flip style</div>
+
+          <div class="section-title">2D View &amp; Export</div>
+          <div class="seg-group">
+            <button id="btn-hs-fit" class="mini-btn" title="Fit mosaic (R)">Fit View</button>
+            <button id="btn-hs-1to1" class="mini-btn" title="Zoom to native 1:1 DEM pixels">1:1 Native</button>
+          </div>
+          <div class="export-stack">
+            <button id="btn-export-png" class="export-btn primary">⬇ Export Full-Res PNG</button>
+            <button id="btn-export-pgw" class="export-btn">⬇ Export .pgw Worldfile (GIS)</button>
+          </div>
+        </section>
+      </div><!-- /controls-2d -->
+
+      <!-- Waypoint Pins -->
+      <section class="panel-section">
+        <div class="section-title-row">
+          <span class="section-title">Waypoints (<span id="wp-count">0</span>)</span>
+          <div class="wp-header-btns">
+            <button id="btn-export-gpx" class="link-btn accent hidden" title="Export GPX for phone GPS / Gaia / OnX / Avenza">GPX</button>
+            <button id="btn-export-kml" class="link-btn accent hidden" title="Export KML for Google Earth">KML</button>
+            <button id="btn-clear-wps" class="link-btn hidden" title="Clear all waypoints">Clear</button>
+          </div>
+        </div>
+        <div id="wp-list" class="tile-list">
+          <div class="tile-empty">Press P (or Alt+Click) to mark spots</div>
+        </div>
+      </section>
+
+      <!-- Loaded Tiles -->
+      <section class="panel-section">
+        <div class="section-title-row">
+          <span class="section-title">Loaded Tiles (<span id="tile-count">0</span>)</span>
+          <button id="btn-clear-tiles" class="link-btn hidden">Clear all</button>
+        </div>
+        <div id="tile-list" class="tile-list">
+          <div class="tile-empty">No tiles loaded yet</div>
+        </div>
+        <div class="cache-row">
+          <span id="cache-status" class="cache-status">TIN Cache: 0 tiles</span>
+          <button id="btn-clear-cache" class="link-btn hidden" title="Clear cached bare-earth TIN DEMs">Clear cache</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Right-side Elevation Legend -->
+  <div id="legend" class="legend hidden">
+    <div id="legend-max" class="legend-val">---</div>
+    <div id="legend-bar" class="legend-bar ramp-turbo"></div>
+    <div id="legend-min" class="legend-val">---</div>
+    <div id="legend-unit" class="legend-unit">Elev</div>
+  </div>
+
+  <!-- Measurement / Pick readout toast -->
+  <div id="measure-box" class="measure-box hidden"></div>
+
+  <!-- Brief toast pill (for Space style flip, Copy GPS confirmation, etc.) -->
+  <div id="status-toast" class="status-toast hidden"></div>
+
+  <!-- FugroViewer-Style Interactive Elevation Cross-Section Profile Drawer -->
+  <section id="profile-panel" class="profile-panel hidden">
+    <div class="profile-header">
+      <div class="profile-title-wrap">
+        <span class="profile-title">Elevation Cross-Section (A → B)</span>
+        <div id="profile-stats" class="profile-stats"></div>
+      </div>
+      <div class="profile-actions">
+        <button id="btn-profile-scale" class="mini-btn" title="Toggle Auto-Fit vertical relief vs 1:1 true slope">Auto-Fit Z</button>
+        <button id="btn-profile-csv" class="mini-btn" title="Download elevation profile CSV">⬇ CSV</button>
+        <button id="btn-profile-close" class="icon-btn" title="Close profile & clear line (Esc)">✕</button>
+      </div>
+    </div>
+    <div class="profile-body">
+      <canvas id="profile-canvas"></canvas>
+    </div>
+  </section>
+
+  <!-- Bottom HUD Bar -->
+  <footer class="hud-bar">
+    <div class="hud-stats">
+      <span id="hud-fps">-- FPS</span>
+      <span class="sep">•</span>
+      <span id="hud-pts">0 pts rendered</span>
+      <span class="sep">•</span>
+      <span id="hud-cam">Cam: --</span>
+    </div>
+    <div class="hud-hint" id="hud-hint">
+      <b>Fly:</b> Drag to look · W/A/S/D move · Q/E down/up · Shift fast · Scroll zoom · Shift+Click inspect
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
