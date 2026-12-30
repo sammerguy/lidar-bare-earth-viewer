@@ -144,7 +144,7 @@
           <span>Show Trees / Above Ground</span>
         </label>
         <label class="toggle-row">
-          <input type="checkbox" id="chk-bounds" checked />
+          <input type="checkbox" id="chk-bounds" />
           <span>Show Tile Outlines</span>
         </label>
       </section>
@@ -155,8 +155,8 @@
         <div class="control-row">
           <label for="sel-surface">Surface</label>
           <select id="sel-surface">
-            <option value="hybrid" selected>Polygons + Points (Filled)</option>
-            <option value="mesh">Solid Polygons Only (TIN)</option>
+            <option value="mesh" selected>Solid TIN (FugroViewer)</option>
+            <option value="hybrid">TIN + Points (Hybrid)</option>
             <option value="points">Points Only (Classic)</option>
           </select>
         </div>
@@ -164,24 +164,35 @@
         <div class="control-row">
           <label for="sel-color">Color</label>
           <select id="sel-color">
-            <option value="0" selected>High-Contrast Relief</option>
+            <option value="0" selected>FugroViewer Earth (TIN)</option>
             <option value="1">Shaded Silver (TIN)</option>
-            <option value="2">Cividis (Blue-Gold)</option>
-            <option value="3">Elevation (Turbo Bright)</option>
-            <option value="4">Elevation + Intensity</option>
-            <option value="5">Intensity (Enhanced)</option>
-            <option value="6">Classification</option>
+            <option value="2">High-Contrast Relief</option>
+            <option value="3">Cividis (Blue-Gold)</option>
+            <option value="4">Elevation (Turbo Bright)</option>
+            <option value="5">Elevation + Intensity</option>
+            <option value="6">Intensity (Enhanced)</option>
+            <option value="7">Classification</option>
           </select>
         </div>
 
         <div class="slider-row">
-          <div class="slider-label"><span>Brightness</span><span id="val-brightness">112%</span></div>
-          <input type="range" id="rng-brightness" min="0.7" max="1.5" step="0.02" value="1.12" />
+          <div class="slider-label"><span>3D Sun Azimuth</span><span id="val-sun-az3d">315°</span></div>
+          <input type="range" id="rng-sun-az3d" min="0" max="360" step="1" value="315" />
         </div>
 
         <div class="slider-row">
-          <div class="slider-label"><span>3D Sun Shading</span><span id="val-sun">100%</span></div>
-          <input type="range" id="rng-sun" min="0" max="1.4" step="0.05" value="1.0" />
+          <div class="slider-label"><span>3D Sun Altitude</span><span id="val-sun-alt3d">30°</span></div>
+          <input type="range" id="rng-sun-alt3d" min="8" max="80" step="1" value="30" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label"><span>3D Sun Shading</span><span id="val-sun">105%</span></div>
+          <input type="range" id="rng-sun" min="0" max="1.4" step="0.05" value="1.05" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label"><span>Brightness</span><span id="val-brightness">106%</span></div>
+          <input type="range" id="rng-brightness" min="0.7" max="1.5" step="0.02" value="1.06" />
         </div>
 
         <label class="toggle-row">

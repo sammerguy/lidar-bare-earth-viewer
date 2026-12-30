@@ -28,9 +28,9 @@ Open **http://localhost:8765** in your browser. Any `.las` files placed in the s
   - Strips ASPRS noise (`Class 7`, `Class 18`, and `withheld` flags) automatically.
   - Displays **Bare Earth (`Class 2`)** by default with a live **Show Trees / Above Ground** toggle.
   - Includes a fallback grid minimum-Z ground filter for unclassified `.las` files.
-- **3D Fly-Through & Void-Filled Polygon Surface (`V`):**
-  - Builds a solid **384×384 bare-earth triangle mesh** per tile (~295K polygons) to fill blank areas left by removed trees, buildings, and ponds (`Polygons + Points`, `Solid Polygons Only`, or `Points Only`).
-  - High-visibility color palettes (**High-Contrast Relief**, **Shaded Silver TIN**, **Cividis**, **Turbo Bright**, **Elevation + Intensity**, **Intensity**, **Classification**) with automatic `2%–98%` bare-earth stretch, real-time 3D directional sunlight, Brightness/Sun sliders, and **Eye-Dome Lighting (EDL)**.
+- **3D Fly-Through & FugroViewer-Style Faceted TIN Surface (`V`):**
+  - Builds a high-resolution **700×700 adaptive-diagonal bare-earth TIN mesh** (~980K crisp ~1.8 ft flat-faceted triangles per tile) that aligns triangle edges along ridges, earthworks, and creek banks (`Solid TIN (FugroViewer)`, `TIN + Points`, or `Points Only`).
+  - Signature muted **FugroViewer Earth (TIN)** hypsometric palette plus **Shaded Silver**, **High-Contrast Relief**, **Cividis**, **Turbo Bright**, **Elevation + Intensity**, **Intensity**, and **Classification**, with live **3D Sun Azimuth & Altitude** grazing sunlight, matte clay shading, and **Eye-Dome Lighting (EDL)** for point modes.
 - **2D Delaunay TIN Hillshade & Slope Studio (`V`):**
   - Pure-JS 2D sweep-hull **Delaunay TIN** triangulator & exact barycentric scanline rasterizer at **0.5 ft/px (`2500×2500` Ultra)** or **1.0 ft/px (`1250×1250` Fast)** with 1:1 native zero-resample textures (up to `8192×8192`) and a tight 1-pixel gradient derivative.
   - 7 real-time GPU modes: **Classic TIN Hillshade**, **Multi-Directional Hillshade**, **Inverted Slope (Earthworks)**, **Hillshade + Slope Blend**, **Local Relief Model (LRM)**, **Red Relief Image Map (RRIM)**, and **Shaded Elevation**, plus optional **Elevation Contour Lines**.

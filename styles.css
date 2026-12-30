@@ -942,6 +942,10 @@ input[type="range"] {
   border: 1px solid rgba(255, 255, 255, 0.18);
 }
 
+.ramp-fugro {
+  background: linear-gradient(to top, #3d5938, #7a944f, #adab6e, #b58f63, #a17563, #b0bab5, #d6dbdb);
+}
+
 .ramp-relief {
   background: linear-gradient(to top, #246b9e, #2ead75, #c2d957, #eb9e3d, #c75c42, #f7f2e6);
 }

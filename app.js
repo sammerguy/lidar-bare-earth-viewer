@@ -51,6 +51,10 @@ const rngBrightness = document.getElementById("rng-brightness");
 const valBrightness = document.getElementById("val-brightness");
 const rngSun = document.getElementById("rng-sun");
 const valSun = document.getElementById("val-sun");
+const rngSunAz3d = document.getElementById("rng-sun-az3d");
+const valSunAz3d = document.getElementById("val-sun-az3d");
+const rngSunAlt3d = document.getElementById("rng-sun-alt3d");
+const valSunAlt3d = document.getElementById("val-sun-alt3d");
 const chkEdl = document.getElementById("chk-edl");
 const rngEdl = document.getElementById("rng-edl");
 const valEdl = document.getElementById("val-edl");
@@ -550,22 +554,23 @@ function updateLegend() {
     return;
   }
   const mode = renderer.settings.colorMode;
-  if (mode === 6) {
+  if (mode === 7) {
     legend.classList.add("hidden");
     return;
   }
   legend.classList.remove("hidden");
   legendBar.className = "legend-bar";
 
-  if (mode === 5) {
+  if (mode === 6) {
     legendBar.classList.add("ramp-gray");
     legendMin.textContent = Math.round(renderer.settings.intMin);
     legendMax.textContent = Math.round(renderer.settings.intMax);
     legendUnit.textContent = "Intensity";
   } else {
-    if (mode === 0 || mode === 4) legendBar.classList.add("ramp-relief");
+    if (mode === 0 || mode === 5) legendBar.classList.add("ramp-fugro");
     else if (mode === 1) legendBar.classList.add("ramp-silver");
-    else if (mode === 2) legendBar.classList.add("ramp-cividis");
+    else if (mode === 2) legendBar.classList.add("ramp-relief");
+    else if (mode === 3) legendBar.classList.add("ramp-cividis");
     else legendBar.classList.add("ramp-turbo");
 
     const zLo = worldOrigin.z + renderer.settings.minZ;
@@ -731,6 +736,22 @@ rngSun.addEventListener("input", () => {
   valSun.textContent = `${Math.round(v * 100)}%`;
 });
 
+rngSunAz3d.addEventListener("input", () => {
+  const az = parseFloat(rngSunAz3d.value);
+  renderer.settings.sunAzDeg = az;
+  hillshade.settings.azimuthDeg = az;
+  valSunAz3d.textContent = `${Math.round(az)}°`;
+  updateSunDialVisual();
+});
+
+rngSunAlt3d.addEventListener("input", () => {
+  const alt = parseFloat(rngSunAlt3d.value);
+  renderer.settings.sunAltDeg = alt;
+  hillshade.settings.altitudeDeg = alt;
+  valSunAlt3d.textContent = `${Math.round(alt)}°`;
+  updateSunDialVisual();
+});
+
 chkEdl.addEventListener("change", () => {
   renderer.settings.edlEnabled = chkEdl.checked;
 });
@@ -819,6 +840,10 @@ function updateSunDialVisual() {
   const alt = hillshade.settings.altitudeDeg;
   renderer.settings.sunAzDeg = az;
   renderer.settings.sunAltDeg = alt;
+  if (rngSunAz3d) rngSunAz3d.value = String(Math.round(az));
+  if (valSunAz3d) valSunAz3d.textContent = `${Math.round(az)}°`;
+  if (rngSunAlt3d) rngSunAlt3d.value = String(Math.max(8, Math.min(80, Math.round(alt))));
+  if (valSunAlt3d) valSunAlt3d.textContent = `${Math.round(alt)}°`;
   const rad = (az * Math.PI) / 180;
   // Altitude 90° -> center (r=0), Altitude 5° -> outer ring (r=48)
   const r = ((90 - alt) / 85) * 48;

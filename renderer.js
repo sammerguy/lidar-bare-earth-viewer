@@ -4,9 +4,28 @@
 // Tile Wireframes, and Exact Depth-Unprojected Picking.
 
 const POINT_STRIDE = 16;
-const MESH_STRIDE = 20; // float32 x, y, z, dzdx, dzdy
+const MESH_STRIDE = 12; // float32 x, y, z (crisp faceted TIN normals computed via dFdx/dFdy in FS)
 
 const SHARED_RAMPS_GLSL = `
+vec3 rampFugro(float t) {
+  // Signature FugroViewer muted hypsometric earth-tone TIN palette:
+  // deep forest-olive valley -> sage/olive meadow -> warm ochre/tan -> dusty terracotta -> misty grey-white plateau
+  t = clamp(t, 0.0, 1.0);
+  vec3 c0 = vec3(0.24, 0.35, 0.22); // Deep valley forest-olive
+  vec3 c1 = vec3(0.48, 0.58, 0.31); // Soft olive-green lowland
+  vec3 c2 = vec3(0.68, 0.67, 0.43); // Warm sage-khaki slope
+  vec3 c3 = vec3(0.71, 0.56, 0.39); // Muted sandy ochre
+  vec3 c4 = vec3(0.63, 0.46, 0.39); // Soft dusty terracotta
+  vec3 c5 = vec3(0.69, 0.73, 0.71); // Cool pale limestone grey-green
+  vec3 c6 = vec3(0.84, 0.86, 0.86); // Soft misty dove grey-white plateau
+  if (t < 0.20) return mix(c0, c1, t / 0.20);
+  if (t < 0.42) return mix(c1, c2, (t - 0.20) / 0.22);
+  if (t < 0.62) return mix(c2, c3, (t - 0.42) / 0.20);
+  if (t < 0.76) return mix(c3, c4, (t - 0.62) / 0.14);
+  if (t < 0.88) return mix(c4, c5, (t - 0.76) / 0.12);
+  return mix(c5, c6, (t - 0.88) / 0.12);
+}
+
 vec3 rampRelief(float t) {
   // High-contrast vivid topographic relief palette (maximum readability)
   t = clamp(t, 0.0, 1.0);
@@ -98,23 +117,26 @@ void main() {
   vec3 col = vec3(0.8);
 
   if (uColorMode == 0) {
+    // FugroViewer Earth (TIN)
+    col = rampFugro(tZ) * mix(0.90, 1.10, pow(tI, 0.8));
+  } else if (uColorMode == 1) {
+    // Shaded Silver (TIN)
+    col = mix(vec3(0.68, 0.72, 0.76), vec3(0.94, 0.95, 0.96), tZ * 0.55 + pow(tI, 0.85) * 0.45);
+  } else if (uColorMode == 2) {
     // High-Contrast Relief
     col = rampRelief(tZ) * mix(0.88, 1.12, pow(tI, 0.8));
-  } else if (uColorMode == 1) {
-    // Shaded Silver (TIN / FugroViewer style)
-    col = mix(vec3(0.68, 0.72, 0.77), vec3(0.95, 0.96, 0.98), tZ * 0.55 + pow(tI, 0.85) * 0.45);
-  } else if (uColorMode == 2) {
+  } else if (uColorMode == 3) {
     // High-Vis Cividis (Blue-Gold)
     col = rampCividis(tZ);
-  } else if (uColorMode == 3) {
+  } else if (uColorMode == 4) {
     // Elevation (Turbo Bright)
     col = rampTurboBright(tZ);
-  } else if (uColorMode == 4) {
-    // Elevation + Intensity Blend
-    vec3 elev = rampRelief(tZ);
-    float shade = mix(0.62, 1.32, pow(tI, 0.80));
-    col = elev * shade;
   } else if (uColorMode == 5) {
+    // Elevation + Intensity Blend
+    vec3 elev = rampFugro(tZ);
+    float shade = mix(0.65, 1.30, pow(tI, 0.80));
+    col = elev * shade;
+  } else if (uColorMode == 6) {
     // Intensity (Enhanced Grayscale)
     float g = mix(0.12, 0.98, pow(tI, 0.78));
     col = vec3(g);
@@ -152,20 +174,17 @@ const MESH_VS = `#version 300 es
 precision highp float;
 
 layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec2 aGrad; // (dzdx, dzdy) from high-res DEM
 
 uniform mat4 uViewProj;
 uniform float uZScale;
 
 out float vRawZ;
-out vec2 vGrad;
 out vec3 vWorldPos;
 
 void main() {
   vec3 pos = vec3(aPos.x, aPos.y, aPos.z * uZScale);
   vWorldPos = pos;
   vRawZ = aPos.z;
-  vGrad = aGrad;
   gl_Position = uViewProj * vec4(pos, 1.0);
 }
 `;
@@ -174,7 +193,6 @@ const MESH_FS = `#version 300 es
 precision highp float;
 
 in float vRawZ;
-in vec2 vGrad;
 in vec3 vWorldPos;
 
 uniform vec3 uCamPos;
@@ -194,53 +212,54 @@ ${SHARED_RAMPS_GLSL}
 void main() {
   float tZ = clamp((vRawZ - uMinZ) / max(uMaxZ - uMinZ, 1e-4), 0.0, 1.0);
 
-  // Exact surface normal dynamically scaled by live Z-Exaggeration
-  vec2 g = vGrad * uZScale;
-  vec3 N = normalize(vec3(-g.x, -g.y, 1.0));
-  float slopeMag = length(g);
-  float slopeNorm = clamp(atan(slopeMag) / 1.05, 0.0, 1.0);
+  // Exact crisp faceted TIN triangle normal computed in hardware from screen-space derivatives
+  // (automatically reflects live Z-Exaggeration and matches FugroViewer's tactile TIN facets!)
+  vec3 dpdx = dFdx(vWorldPos);
+  vec3 dpdy = dFdy(vWorldPos);
+  vec3 N = normalize(cross(dpdx, dpdy));
+  if (N.z < 0.0) N = -N;
 
-  // Primary directional sun + subtle warm/cool hemisphere sky fill
+  // Grazing directional matte sunlight (FugroViewer plaster/clay lighting — zero harsh plastic glare)
   vec3 L = normalize(vec3(
     sin(uSunAzRad) * cos(uSunAltRad),
     cos(uSunAzRad) * cos(uSunAltRad),
     sin(uSunAltRad)
   ));
-  vec3 V = normalize(uCamPos - vWorldPos);
-  vec3 H = normalize(L + V);
 
   float ndotl = clamp(dot(N, L), 0.0, 1.0);
-  // Secondary soft bounce light from opposite side so back-slopes never go flat black
-  float backFill = clamp(dot(N, normalize(vec3(-L.x, -L.y, 0.65))), 0.0, 1.0);
-  float spec = pow(clamp(dot(N, H), 0.0, 1.0), 22.0) * 0.16;
-
+  // Subtle opposite sky bounce so shadow-facing earthwork walls stay soft and readable
+  float backFill = clamp(dot(N, normalize(vec3(-L.x, -L.y, 0.7))), 0.0, 1.0);
   float lit = mix(
     1.0,
-    0.42 + 0.72 * ndotl + 0.14 * backFill + spec,
+    0.30 + 0.80 * ndotl + 0.12 * backFill,
     clamp(uSunStrength, 0.0, 1.5)
   );
-  // Subtle slope-crease darkening makes subtle earthworks, pits, and banks stand out
-  float slopeAccent = mix(1.0, 1.0 - slopeNorm * 0.24, clamp(uSunStrength, 0.0, 1.2));
+
+  // Gentle distance atmospheric haze keeps close earthworks crisp while distant ridges read smoothly
+  float camDist = length(vWorldPos - uCamPos);
+  float haze = clamp((camDist - 2200.0) / 8000.0, 0.0, 0.18);
 
   vec3 baseCol = vec3(0.8);
   if (uColorMode == 0) {
-    baseCol = rampRelief(tZ);
+    baseCol = rampFugro(tZ);
   } else if (uColorMode == 1) {
-    // Crisp bright silver/clay FugroViewer TIN style
-    baseCol = mix(vec3(0.76, 0.79, 0.83), vec3(0.95, 0.96, 0.98), tZ);
+    baseCol = mix(vec3(0.75, 0.78, 0.80), vec3(0.93, 0.94, 0.94), tZ);
   } else if (uColorMode == 2) {
-    baseCol = rampCividis(tZ);
-  } else if (uColorMode == 3) {
-    baseCol = rampTurboBright(tZ);
-  } else if (uColorMode == 4) {
     baseCol = rampRelief(tZ);
+  } else if (uColorMode == 3) {
+    baseCol = rampCividis(tZ);
+  } else if (uColorMode == 4) {
+    baseCol = rampTurboBright(tZ);
   } else if (uColorMode == 5) {
-    baseCol = mix(vec3(0.50), vec3(0.92), tZ);
+    baseCol = rampFugro(tZ);
+  } else if (uColorMode == 6) {
+    baseCol = mix(vec3(0.55), vec3(0.92), tZ);
   } else {
-    baseCol = mix(vec3(0.76, 0.58, 0.36), vec3(0.96, 0.82, 0.56), tZ);
+    baseCol = mix(vec3(0.72, 0.58, 0.40), vec3(0.90, 0.80, 0.62), tZ);
   }
 
-  vec3 shaded = baseCol * lit * slopeAccent * uBrightness;
+  vec3 shaded = baseCol * lit * uBrightness;
+  shaded = mix(shaded, vec3(0.10, 0.12, 0.13), haze);
   fragColor = vec4(clamp(shaded, 0.0, 1.0), 1.0);
 }
 `;
@@ -281,9 +300,9 @@ void main() {
   float dCenter = texture(uDepthTex, vUv).r;
 
   if (dCenter >= 0.99999) {
-    // Refined twilight slate sky gradient for clearer terrain silhouette contrast
-    vec3 bgBottom = vec3(0.095, 0.130, 0.185);
-    vec3 bgTop = vec3(0.042, 0.062, 0.095);
+    // Clean FugroViewer-style deep black sky so muted earth-tone TIN terrain stands out crisply
+    vec3 bgBottom = vec3(0.024, 0.032, 0.044);
+    vec3 bgTop = vec3(0.008, 0.010, 0.015);
     fragColor = vec4(mix(bgBottom, bgTop, vUv.y), 1.0);
     return;
   }
@@ -534,21 +553,21 @@ export class PointCloudRenderer {
     this.lastVisibleSubtiles = 0;
 
     this.settings = {
-      surfaceMode: "hybrid", // "hybrid" (Polygons + Points) | "mesh" (Solid Polygons) | "points"
-      colorMode: 0,          // 0 Relief, 1 Shaded Silver, 2 Cividis, 3 Turbo Bright, 4 Elev+Int, 5 Intensity, 6 Class
+      surfaceMode: "mesh", // "mesh" (Solid TIN FugroViewer) | "hybrid" (TIN + Points) | "points"
+      colorMode: 0,        // 0 Fugro Earth, 1 Shaded Silver, 2 Relief, 3 Cividis, 4 Turbo, 5 Elev+Int, 6 Intensity, 7 Class
       pointSize: 2.5,
       zScale: 1.0,
-      brightness: 1.12,
-      sunStrength: 1.0,
+      brightness: 1.06,
+      sunStrength: 1.05,
       sunAzDeg: 315,
-      sunAltDeg: 38,
+      sunAltDeg: 30,       // Low grazing sun makes subtle 1-ft earthworks & mounds pop!
       pointBudget: 3_000_000,
       edlEnabled: true,
       edlStrength: 0.65,
       edlRadius: 1.35,
       showGround: true,
       showCanopy: false,
-      showTileBounds: true,
+      showTileBounds: false, // Clean slab edges like FugroViewer (still toggleable!)
       attenuate: true,
       minZ: 0,
       maxZ: 100,
@@ -610,7 +629,7 @@ export class PointCloudRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  // Build a continuous void-filled 3D triangle polygon mesh from the tile's bare-earth DEM
+  // Build a high-resolution adaptive-diagonal 3D TIN polygon mesh from the tile's bare-earth DEM
   _buildTerrainMesh(dem) {
     if (!dem || !dem.buffer || dem.width < 2 || dem.height < 2) return null;
     const gl = this.gl;
@@ -621,17 +640,15 @@ export class PointCloudRenderer {
     const spanX = Math.max(b.maxX - b.minX, 1e-3);
     const spanY = Math.max(b.maxY - b.minY, 1e-3);
 
-    // Crisp 384x384 quad mesh (~295K triangles per tile, ~3.25 ft spacing on Ohio tiles)
-    const maxSegs = 384;
+    // High-res 700x700 quad mesh (~980K crisp ~1.78 ft TIN triangles per 1,250 ft tile!)
+    const maxSegs = 700;
     const segX = Math.min(maxSegs, dw - 1);
     const segY = Math.min(maxSegs, dh - 1);
     const vxCount = segX + 1;
     const vyCount = segY + 1;
     const numVerts = vxCount * vyCount;
 
-    const verts = new Float32Array(numVerts * 5); // x, y, z, dzdx, dzdy
-    const stepXWorld = spanX / segX;
-    const stepYWorld = spanY / segY;
+    const verts = new Float32Array(numVerts * 3); // x, y, z (12 bytes/vert)
 
     const sampleDem = (fx, fy) => {
       const cx = Math.max(0, Math.min(dw - 1, fx));
@@ -667,25 +684,16 @@ export class PointCloudRenderer {
         const fx = u * (dw - 1);
         const wz = sampleDem(fx, fy);
 
-        // High-res central-difference gradients from the underlying 1600x1600 DEM
-        const zL = sampleDem(fx - 1.25, fy);
-        const zR = sampleDem(fx + 1.25, fy);
-        const zD = sampleDem(fx, fy - 1.25);
-        const zU = sampleDem(fx, fy + 1.25);
-        const dzdx = (zR - zL) / Math.max(2.5 * dem.cellSizeX, 1e-4);
-        const dzdy = (zU - zD) / Math.max(2.5 * dem.cellSizeY, 1e-4);
-
         verts[ptr++] = wx;
         verts[ptr++] = wy;
         verts[ptr++] = wz;
-        verts[ptr++] = dzdx;
-        verts[ptr++] = dzdy;
 
         if (wz < minZ) minZ = wz;
         if (wz > maxZ) maxZ = wz;
       }
     }
 
+    // Adaptive diagonal split aligns triangle edges along ridges, circular earthworks & creek banks!
     const numIndices = segX * segY * 6;
     const indices = new Uint32Array(numIndices);
     let ip = 0;
@@ -697,13 +705,25 @@ export class PointCloudRenderer {
         const i10 = i00 + 1;
         const i01 = r1 + gx;
         const i11 = i01 + 1;
-        // Two counter-clockwise triangles per quad
-        indices[ip++] = i00;
-        indices[ip++] = i10;
-        indices[ip++] = i11;
-        indices[ip++] = i00;
-        indices[ip++] = i11;
-        indices[ip++] = i01;
+        const z00 = verts[i00 * 3 + 2];
+        const z10 = verts[i10 * 3 + 2];
+        const z01 = verts[i01 * 3 + 2];
+        const z11 = verts[i11 * 3 + 2];
+        if (Math.abs(z00 - z11) <= Math.abs(z10 - z01)) {
+          indices[ip++] = i00;
+          indices[ip++] = i10;
+          indices[ip++] = i11;
+          indices[ip++] = i00;
+          indices[ip++] = i11;
+          indices[ip++] = i01;
+        } else {
+          indices[ip++] = i00;
+          indices[ip++] = i10;
+          indices[ip++] = i01;
+          indices[ip++] = i10;
+          indices[ip++] = i11;
+          indices[ip++] = i01;
+        }
       }
     }
 
@@ -719,8 +739,6 @@ export class PointCloudRenderer {
 
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, MESH_STRIDE, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, MESH_STRIDE, 12);
 
     gl.bindVertexArray(null);
 
@@ -1038,7 +1056,9 @@ export class PointCloudRenderer {
     gl.uniform1f(this.uEdl.far, far);
     gl.uniform1f(this.uEdl.edlStrength, s.edlStrength);
     gl.uniform1f(this.uEdl.edlRadius, s.edlRadius * this.dpr);
-    gl.uniform1i(this.uEdl.edlEnabled, s.edlEnabled ? 1 : 0);
+    // On pure Solid TIN Polygons (zero points), disable smudgy EDL silhouette halos so facets stay crisp like FugroViewer!
+    const useEdl = s.edlEnabled && drawnPts > 0;
+    gl.uniform1i(this.uEdl.edlEnabled, useEdl ? 1 : 0);
 
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
