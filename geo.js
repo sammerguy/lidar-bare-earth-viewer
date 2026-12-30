@@ -68,6 +68,23 @@ function getProjLinearUnitToMeters(projBlock) {
   return 1.0;
 }
 
+export function createMercatorLocalProjector(centerMx, centerMy, centerLat, units = "ft") {
+  const toMeters = units === "m" ? 1.0 : 0.3048;
+  const cosLat = Math.max(0.1, Math.cos(centerLat * DEG2RAD));
+  const R = 6378137.0;
+  return {
+    type: "MERCATOR_LOCAL",
+    toLatLon(x, y) {
+      // x, y are ground units relative to center (origin = 0,0)
+      const mx = centerMx + (x * toMeters) / cosLat;
+      const my = centerMy + (y * toMeters) / cosLat;
+      const lon = (mx / R) * RAD2DEG;
+      const lat = (2 * Math.atan(Math.exp(my / R)) - Math.PI / 2) * RAD2DEG;
+      return { lat, lon };
+    },
+  };
+}
+
 export function createCrsProjector(wkt) {
   if (!wkt || typeof wkt !== "string") return null;
 

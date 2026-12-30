@@ -2,8 +2,9 @@ import { PointCloudRenderer } from "./renderer.js";
 import { SceneCamera } from "./camera.js";
 import { HillshadeRenderer } from "./hillshade.js";
 import { ElevationProfileChart, drawOverlay2D } from "./profile.js";
-import { createCrsProjector, buildGpx, buildKml, downloadTextFile } from "./geo.js";
+import { createCrsProjector, createMercatorLocalProjector, buildGpx, buildKml, downloadTextFile } from "./geo.js";
 import { makeDemCacheKey, getCachedDem, putCachedDem, getDemCacheStats, clearDemCache } from "./cache.js";
+import { UsgsMapPicker, fetchUsgs3depTile, geocodeSearch } from "./usgs.js";
 
 const canvas = document.getElementById("gl-canvas");
 const overlay2d = document.getElementById("overlay-2d");
@@ -138,6 +139,23 @@ const cacheStatusEl = document.getElementById("cache-status");
 const btnClearCache = document.getElementById("btn-clear-cache");
 const statusToast = document.getElementById("status-toast");
 
+// USGS 3DEP Streaming Modal elements
+const btnHeroUsgs = document.getElementById("btn-hero-usgs");
+const btnSidebarUsgs = document.getElementById("btn-sidebar-usgs");
+const usgsModal = document.getElementById("usgs-modal");
+const btnUsgsClose = document.getElementById("btn-usgs-close");
+const usgsSearchForm = document.getElementById("usgs-search-form");
+const usgsSearchInput = document.getElementById("usgs-search-input");
+const btnMapSat = document.getElementById("btn-map-sat");
+const btnMapStreet = document.getElementById("btn-map-street");
+const usgsMapCanvas = document.getElementById("usgs-map-canvas");
+const btnMapZin = document.getElementById("btn-map-zin");
+const btnMapZout = document.getElementById("btn-map-zout");
+const usgsCenterBadge = document.getElementById("usgs-center-badge");
+const selUsgsBox = document.getElementById("sel-usgs-box");
+const usgsStatusMsg = document.getElementById("usgs-status-msg");
+const btnUsgsLoad = document.getElementById("btn-usgs-load");
+
 const profilePanel = document.getElementById("profile-panel");
 const profileStats = document.getElementById("profile-stats");
 const profileCanvas = document.getElementById("profile-canvas");
@@ -250,6 +268,131 @@ btnClearCache.addEventListener("click", async () => {
   showToast("Cleared browser TIN DEM cache");
 });
 
+// ---- USGS 3DEP Map Picker & Bare-Earth Streamer ----
+const usgsMap = new UsgsMapPicker(usgsMapCanvas, (lat, lon) => {
+  usgsCenterBadge.textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+});
+
+function openUsgsModal() {
+  // If a tile with GPS projection is already loaded, center the map right on it!
+  if (worldOrigin && crsProjector && renderer.tiles.length > 0) {
+    const b = renderer.getSceneBounds();
+    if (b) {
+      const cx = (b.minX + b.maxX) * 0.5 + worldOrigin.x;
+      const cy = (b.minY + b.maxY) * 0.5 + worldOrigin.y;
+      const gps = crsProjector.toLatLon(cx, cy);
+      if (gps && isFinite(gps.lat) && isFinite(gps.lon)) {
+        usgsMap.setCenter(gps.lat, gps.lon, 14);
+      }
+    }
+  }
+  usgsStatusMsg.textContent = "";
+  usgsModal.classList.remove("hidden");
+  requestAnimationFrame(() => usgsMap.draw());
+}
+
+function closeUsgsModal() {
+  usgsModal.classList.add("hidden");
+}
+
+btnHeroUsgs.addEventListener("click", openUsgsModal);
+btnSidebarUsgs.addEventListener("click", openUsgsModal);
+btnUsgsClose.addEventListener("click", closeUsgsModal);
+usgsModal.addEventListener("click", (e) => {
+  if (e.target === usgsModal) closeUsgsModal();
+});
+
+btnMapSat.addEventListener("click", () => {
+  btnMapSat.classList.add("active");
+  btnMapStreet.classList.remove("active");
+  usgsMap.setLayer("satellite");
+});
+btnMapStreet.addEventListener("click", () => {
+  btnMapStreet.classList.add("active");
+  btnMapSat.classList.remove("active");
+  usgsMap.setLayer("street");
+});
+btnMapZin.addEventListener("click", () => usgsMap.zoomBy(1));
+btnMapZout.addEventListener("click", () => usgsMap.zoomBy(-1));
+selUsgsBox.addEventListener("change", () => {
+  usgsMap.setBoxFeet(parseInt(selUsgsBox.value, 10) || 3000);
+});
+
+usgsSearchForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = usgsSearchInput.value.trim();
+  if (!q) return;
+  usgsStatusMsg.textContent = "Searching…";
+  try {
+    const res = await geocodeSearch(q);
+    if (!res) {
+      usgsStatusMsg.textContent = "Location not found in US";
+      return;
+    }
+    usgsMap.setCenter(res.lat, res.lon, 14);
+    usgsStatusMsg.textContent = "";
+  } catch (err) {
+    usgsStatusMsg.textContent = err.message || "Search failed";
+  }
+});
+
+btnUsgsLoad.addEventListener("click", async () => {
+  const boxFeet = parseInt(selUsgsBox.value, 10) || 3000;
+  btnUsgsLoad.disabled = true;
+  usgsStatusMsg.textContent = "Connecting to USGS 3DEP…";
+  try {
+    const tilePayload = await fetchUsgs3depTile({
+      lat: usgsMap.lat,
+      lon: usgsMap.lon,
+      boxFeet,
+      tileId: nextTileId++,
+      onStatus: (s) => { usgsStatusMsg.textContent = s; },
+    });
+
+    // Replace existing scene cleanly so coordinates, GPS projector, and bounds match USGS tile
+    renderer.clearAllTiles();
+    renderer.waypoints = [];
+    refreshWaypointList();
+    clearMeasurements();
+
+    worldOrigin = tilePayload.origin;
+    sceneUnits = "ft";
+    crsProjector = createMercatorLocalProjector(
+      tilePayload.mercatorCenter.mx,
+      tilePayload.mercatorCenter.my,
+      tilePayload.mercatorCenter.lat,
+      "ft"
+    );
+    crsLabel.textContent = tilePayload.header.crsName;
+    crsLabel.title = tilePayload.header.crsName;
+
+    // Ensure Solid TIN mode is active so USGS DEM renders immediately in 3D
+    if (renderer.settings.surfaceMode === "points") {
+      renderer.settings.surfaceMode = "mesh";
+      selSurface.value = "mesh";
+    }
+
+    renderer.addTile(tilePayload);
+    demDirty = true;
+    hasFitted2d = false;
+    emptyState.classList.add("hidden");
+    refreshTileList();
+    updateLegend();
+
+    camera.fitBounds(renderer.getSceneBounds(), "iso", renderer.settings.zScale);
+    if (viewMode === "2d") {
+      syncDemMosaic(true);
+    }
+
+    closeUsgsModal();
+    showToast(`Streamed ${boxFeet.toLocaleString()} ft USGS 3DEP tile in ${(tilePayload.stats.elapsedMs / 1000).toFixed(1)}s`);
+  } catch (err) {
+    usgsStatusMsg.textContent = err.message || String(err);
+  } finally {
+    btnUsgsLoad.disabled = false;
+  }
+});
+
 function setViewMode(nextMode, syncCameraFrom2d = false) {
   if (nextMode === viewMode) return;
   const leaving2d = viewMode === "2d" && nextMode === "3d";
@@ -319,6 +462,17 @@ function enqueueSources(sources) {
   if (valid.length === 0) {
     alert("Please drop or select uncompressed .las LiDAR files.");
     return;
+  }
+  // If switching from a streamed USGS tile back to local .las files, reset scene cleanly
+  if (renderer.tiles.some((t) => t.stats && t.stats.fromUsgs)) {
+    renderer.clearAllTiles();
+    renderer.waypoints = [];
+    refreshWaypointList();
+    clearMeasurements();
+    worldOrigin = null;
+    crsProjector = null;
+    demDirty = true;
+    hasFitted2d = false;
   }
   for (const src of valid) {
     loadQueue.push(src);
@@ -482,9 +636,11 @@ function refreshTileList() {
     const item = document.createElement("div");
     item.className = "tile-item";
 
-    const autoTag = t.stats.autoClassified
-      ? `<span class="tile-pill">Auto-filtered</span>`
-      : `<span class="tile-pill">Bare Earth: ${formatPts(t.stats.groundCount)}</span>`;
+    const autoTag = t.stats.fromUsgs
+      ? `<span class="tile-pill">🌎 USGS 3DEP 1m</span>`
+      : t.stats.autoClassified
+        ? `<span class="tile-pill">Auto-filtered</span>`
+        : `<span class="tile-pill">Bare Earth: ${formatPts(t.stats.groundCount)}</span>`;
     const cacheTag = t.stats.fromCache ? `<span class="tile-pill">⚡ Cached TIN</span>` : "";
     const noiseTag =
       t.stats.noiseCount > 0 ? `<span>-${t.stats.noiseCount} noise</span>` : "";
@@ -1272,6 +1428,9 @@ window.addEventListener("resize", () => {
   if (!profilePanel.classList.contains("hidden")) {
     profileChart.draw();
   }
+  if (!usgsModal.classList.contains("hidden")) {
+    usgsMap.draw();
+  }
 });
 
 function updateMeasureUI() {
@@ -1422,6 +1581,10 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.code === "Escape") {
+    if (!usgsModal.classList.contains("hidden")) {
+      closeUsgsModal();
+      return;
+    }
     setMeasureMode(false);
     setPinMode(false);
     clearMeasurements();

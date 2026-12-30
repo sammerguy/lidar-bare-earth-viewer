@@ -23,6 +23,7 @@ Open **http://localhost:8765** in your browser. Any `.las` files placed in the s
 
 ## Features
 
+- **USGS 3DEP Live US Streaming (`🌎 Stream from USGS Map`):** Pan/zoom an interactive Satellite or Street map anywhere in the US (or search by place / Lat, Lon), pick an area (`1,500`–`12,000 ft`), and stream a 1-meter Float32 bare-earth GeoTIFF directly from USGS 3DEP into the 3D FugroViewer TIN, 2D Hillshade/Slope studio, Cross-Sections, and GPS Waypoints—no `.las` download needed.
 - **Drag-and-Drop Multi-Tile Loader:** Drop 1–6+ `.las` files (LAS 1.0–1.4, Point Formats 0–10) anywhere on the page. Multiple tiles stitch seamlessly in real-world coordinates using a shared origin.
 - **Automatic Bare Earth & Noise Stripping:**
   - Strips ASPRS noise (`Class 7`, `Class 18`, and `withheld` flags) automatically.
@@ -63,6 +64,7 @@ Open **http://localhost:8765** in your browser. Any `.las` files placed in the s
 - `camera.js` — Z-up Fly/Orbit/touch camera controller
 - `geo.js` — WKT CRS parser, LCC-2SP & Transverse Mercator inverse projections to Lat/Lon, and GPX/KML exporters
 - `cache.js` — IndexedDB browser cache for bare-earth TIN DEMs
+- `usgs.js` — Interactive Satellite/OSM US map picker and pure-JS Float32 GeoTIFF streamer for USGS 3DEP Elevation ImageServer
 - `sw.js`, `manifest.json`, `icon-192.png`, `icon-512.png` — Offline-capable PWA assets
 - `server.py` — Optional zero-dependency local Python 3 HTTP server with `Range` streaming
 

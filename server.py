@@ -29,6 +29,7 @@ STATIC_FILES = {
     "/profile.js": "profile.js",
     "/geo.js": "geo.js",
     "/cache.js": "cache.js",
+    "/usgs.js": "usgs.js",
     "/las-worker.js": "las-worker.js",
     "/sw.js": "sw.js",
     "/manifest.json": "manifest.json",

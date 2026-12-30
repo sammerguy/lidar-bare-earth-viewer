@@ -5,7 +5,7 @@
 //  - Network-First with Cache Fallback for the app shell so updates arrive immediately online
 //    and the installed PWA works 100% offline.
 
-const CACHE_NAME = "lidar-viewer-shell-v9";
+const CACHE_NAME = "lidar-viewer-shell-v10";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -17,6 +17,7 @@ const APP_SHELL = [
   "./profile.js",
   "./geo.js",
   "./cache.js",
+  "./usgs.js",
   "./las-worker.js",
   "./manifest.json",
   "./icon-192.png",

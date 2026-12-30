@@ -56,6 +56,12 @@
         </label>
       </div>
 
+      <div class="hero-usgs-wrap" onclick="event.stopPropagation()">
+        <button id="btn-hero-usgs" class="usgs-launch-btn" type="button">
+          🌎 Or Stream Bare-Earth Directly from USGS (US Map)
+        </button>
+      </div>
+
       <div id="hero-local-files" class="local-files-section hidden" onclick="event.stopPropagation()">
         <div class="local-files-label">Detected in local folder (one-click load):</div>
         <div id="hero-local-chips" class="local-chips"></div>
@@ -89,6 +95,12 @@
     <div id="sidebar-dropzone" class="sidebar-dropzone" tabindex="0" role="button">
       <div class="sdz-title">+ Drop <code>.las</code> files or click to add</div>
       <div class="sdz-sub">Noise &amp; trees stripped automatically</div>
+    </div>
+
+    <div class="sidebar-usgs-row">
+      <button id="btn-sidebar-usgs" class="usgs-mini-btn" type="button" title="Browse US satellite map and stream bare-earth elevation directly from USGS 3DEP (no .las download needed)">
+        🌎 Stream from USGS Map (US)
+      </button>
     </div>
 
     <!-- Primary Workspace Switcher: 3D Fly-Through vs 2D Hillshade / Slope -->
@@ -419,6 +431,57 @@
 
   <!-- Brief toast pill (for Space style flip, Copy GPS confirmation, etc.) -->
   <div id="status-toast" class="status-toast hidden"></div>
+
+  <!-- USGS 3DEP Interactive US Map Streaming Modal -->
+  <div id="usgs-modal" class="usgs-modal hidden" role="dialog" aria-modal="true" aria-label="Stream USGS 3DEP Bare-Earth">
+    <div class="usgs-card">
+      <div class="usgs-header">
+        <div>
+          <div class="usgs-title">🌎 Stream Bare-Earth Elevation from USGS 3DEP (1m)</div>
+          <div class="usgs-sub">Pan anywhere in the US, pick your box size, and stream directly—no .las download required</div>
+        </div>
+        <button id="btn-usgs-close" class="icon-btn" title="Close (Esc)">✕</button>
+      </div>
+
+      <div class="usgs-toolbar">
+        <form id="usgs-search-form" class="usgs-search-form">
+          <input id="usgs-search-input" type="text" placeholder="Search US place or paste Lat, Lon (e.g. Serpent Mound, OH or 39.766, -84.649)" />
+          <button type="submit" class="mini-btn">Go</button>
+        </form>
+        <div class="usgs-layer-seg">
+          <button id="btn-map-sat" type="button" class="mini-btn active">Satellite</button>
+          <button id="btn-map-street" type="button" class="mini-btn">Map</button>
+        </div>
+      </div>
+
+      <div class="usgs-map-wrap">
+        <canvas id="usgs-map-canvas"></canvas>
+        <div class="usgs-zoom-btns">
+          <button id="btn-map-zin" type="button" class="zoom-fab" title="Zoom in">+</button>
+          <button id="btn-map-zout" type="button" class="zoom-fab" title="Zoom out">−</button>
+        </div>
+        <div id="usgs-center-badge" class="usgs-center-badge">39.76660, -84.64930</div>
+      </div>
+
+      <div class="usgs-footer">
+        <div class="usgs-box-picker">
+          <label for="sel-usgs-box">Area size:</label>
+          <select id="sel-usgs-box">
+            <option value="1500">1,500 ft (~0.3 mi · sharpest)</option>
+            <option value="3000" selected>3,000 ft (~0.6 mi · ideal)</option>
+            <option value="6000">6,000 ft (~1.1 mi · wide)</option>
+            <option value="12000">12,000 ft (~2.3 mi · valley)</option>
+          </select>
+        </div>
+        <div class="usgs-footer-right">
+          <span id="usgs-status-msg" class="usgs-status-msg"></span>
+          <button id="btn-usgs-load" type="button" class="export-btn primary usgs-load-btn">
+            ⬇ Stream Bare-Earth Area
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- FugroViewer-Style Interactive Elevation Cross-Section Profile Drawer -->
   <section id="profile-panel" class="profile-panel hidden">
