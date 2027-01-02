@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=17" />
 </head>
 <body>
   <canvas id="gl-canvas"></canvas>
@@ -91,9 +91,15 @@
 
   <!-- Mobile top bar (shown in mobile UI when a scene is loaded) -->
   <header id="mobile-top-bar" class="mobile-top-bar hidden">
-    <div class="m-mode-seg" role="tablist" aria-label="View mode">
-      <button id="m-tab-2d" class="m-seg-btn active" type="button">🗺 2D</button>
-      <button id="m-tab-3d" class="m-seg-btn" type="button">✈ 3D</button>
+    <div class="m-top-left">
+      <div class="m-mode-seg" role="tablist" aria-label="View mode">
+        <button id="m-tab-2d" class="m-seg-btn active" type="button">🗺 2D</button>
+        <button id="m-tab-3d" class="m-seg-btn" type="button">✈ 3D</button>
+      </div>
+      <div id="m-nav-seg" class="m-mode-seg hidden" role="tablist" aria-label="3D camera mode">
+        <button id="m-nav-orbit" class="m-seg-btn active" type="button">◎ Orbit</button>
+        <button id="m-nav-fly" class="m-seg-btn" type="button">✈ Fly</button>
+      </div>
     </div>
     <div class="m-top-actions">
       <button id="m-btn-share" class="m-icon-pill hidden" type="button" aria-label="Share spot link" title="Share Spot">🔗</button>
@@ -150,16 +156,16 @@
   <aside id="sidebar" class="sidebar">
     <div id="sheet-grab-bar" class="sheet-grab-bar" aria-hidden="true"><span></span></div>
     <div class="sidebar-header">
-      <div>
+      <div class="sidebar-title-wrap">
         <div class="app-title-row">
-          <span class="app-title">LiDAR Fly-Through</span>
-          <span id="pwa-badge" class="pwa-badge hidden" title="Cached for offline use without Terminal">Offline OK</span>
+          <span class="app-title">LiDAR Viewer</span>
+          <span id="pwa-badge" class="pwa-badge hidden" title="Cached for offline use without Terminal">Offline</span>
         </div>
         <div id="crs-label" class="crs-subtitle">Drop .las tiles to begin</div>
       </div>
       <div class="header-actions">
         <button id="btn-ui-mode-toggle" class="ui-mode-btn" type="button" title="Switch between Mobile and Desktop UI layout">📱 Mobile</button>
-        <button id="btn-install-pwa" class="install-btn hidden" title="Install as standalone offline app">⬇ Install</button>
+        <button id="btn-install-pwa" class="install-btn hidden" title="Install as standalone offline app">⬇</button>
         <button id="sidebar-close-btn" class="icon-btn" title="Hide panel (H)">✕</button>
       </div>
     </div>
@@ -529,29 +535,31 @@
   <!-- USGS 3DEP Interactive US Map Streaming Modal -->
   <div id="usgs-modal" class="usgs-modal hidden" role="dialog" aria-modal="true" aria-label="Stream USGS 3DEP Bare-Earth">
     <div class="usgs-card">
-      <div class="usgs-header">
-        <div>
-          <div class="usgs-title">🌎 USGS 3DEP Bare-Earth LiDAR</div>
-          <div class="usgs-sub">Stream raw QL1/QL2 EPT point clouds (sub-foot TIN + trees) or instant 1m DEM anywhere in the US</div>
+      <div class="usgs-top-overlay">
+        <div class="usgs-header">
+          <div class="usgs-header-text">
+            <div class="usgs-title">🌎 USGS 3DEP LiDAR</div>
+            <div class="usgs-sub">Stream raw QL1/QL2 EPT point clouds (sub-foot TIN + trees) or instant 1m DEM anywhere in the US</div>
+          </div>
+          <div class="usgs-header-actions">
+            <button id="btn-usgs-desktop-mode" class="mini-btn usgs-desktop-btn" type="button" title="Switch back to Desktop UI">🖥 Desktop</button>
+            <button id="btn-usgs-local-file" class="mini-btn usgs-local-btn" type="button" title="Open a local .las or .laz file from your device">📁 .las/.laz</button>
+            <button id="btn-usgs-close" class="icon-btn" title="Close (Esc)">✕</button>
+          </div>
         </div>
-        <div class="usgs-header-actions">
-          <button id="btn-usgs-desktop-mode" class="mini-btn usgs-desktop-btn" type="button" title="Switch back to Desktop UI">🖥 Desktop</button>
-          <button id="btn-usgs-local-file" class="mini-btn usgs-local-btn" type="button" title="Open a local .las or .laz file from your device">📁 .las/.laz</button>
-          <button id="btn-usgs-close" class="icon-btn" title="Close (Esc)">✕</button>
-        </div>
-      </div>
 
-      <div class="usgs-toolbar">
-        <div class="usgs-search-wrap">
-          <form id="usgs-search-form" class="usgs-search-form" autocomplete="off">
-            <input id="usgs-search-input" type="text" placeholder="Search US place, town, park, or Lat, Lon…" autocomplete="off" spellcheck="false" />
-            <button type="submit" class="mini-btn">Go</button>
-          </form>
-          <div id="usgs-suggestions" class="usgs-suggestions hidden" role="listbox" aria-label="Search suggestions"></div>
-        </div>
-        <div class="usgs-layer-seg">
-          <button id="btn-map-sat" type="button" class="mini-btn active">Satellite</button>
-          <button id="btn-map-street" type="button" class="mini-btn">Map</button>
+        <div class="usgs-toolbar">
+          <div class="usgs-search-wrap">
+            <form id="usgs-search-form" class="usgs-search-form" autocomplete="off">
+              <input id="usgs-search-input" type="text" placeholder="Search US place, park, or Lat, Lon…" autocomplete="off" spellcheck="false" />
+              <button type="submit" class="mini-btn">Go</button>
+            </form>
+            <div id="usgs-suggestions" class="usgs-suggestions hidden" role="listbox" aria-label="Search suggestions"></div>
+          </div>
+          <div class="usgs-layer-seg">
+            <button id="btn-map-sat" type="button" class="mini-btn active">Sat</button>
+            <button id="btn-map-street" type="button" class="mini-btn">Map</button>
+          </div>
         </div>
       </div>
 
@@ -630,6 +638,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=17"></script>
 </body>
 </html>

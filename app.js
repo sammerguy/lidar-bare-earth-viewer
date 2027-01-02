@@ -1,11 +1,11 @@
-import { PointCloudRenderer } from "./renderer.js";
-import { SceneCamera } from "./camera.js";
-import { HillshadeRenderer } from "./hillshade.js";
-import { ElevationProfileChart, drawOverlay2D } from "./profile.js";
-import { createCrsProjector, createMercatorLocalProjector, buildGeoJson, buildGpx, buildKml, downloadTextFile } from "./geo.js";
-import { makeDemCacheKey, getCachedDem, putCachedDem, getDemCacheStats, clearDemCache } from "./cache.js";
-import { UsgsMapPicker, fetchUsgs3depTile, geocodeSearch, geocodeSuggest } from "./usgs.js";
-import { discoverUsgsEptDataset, collectEptNodes } from "./ept.js";
+import { PointCloudRenderer } from "./renderer.js?v=17";
+import { SceneCamera } from "./camera.js?v=17";
+import { HillshadeRenderer } from "./hillshade.js?v=17";
+import { ElevationProfileChart, drawOverlay2D } from "./profile.js?v=17";
+import { createCrsProjector, createMercatorLocalProjector, buildGeoJson, buildGpx, buildKml, downloadTextFile } from "./geo.js?v=17";
+import { makeDemCacheKey, getCachedDem, putCachedDem, getDemCacheStats, clearDemCache } from "./cache.js?v=17";
+import { UsgsMapPicker, fetchUsgs3depTile, geocodeSearch, geocodeSuggest } from "./usgs.js?v=17";
+import { discoverUsgsEptDataset, collectEptNodes } from "./ept.js?v=17";
 
 const canvas = document.getElementById("gl-canvas");
 const overlay2d = document.getElementById("overlay-2d");
@@ -43,6 +43,9 @@ const btnCloseScene = document.getElementById("btn-close-scene");
 const mobileTopBar = document.getElementById("mobile-top-bar");
 const mTab2d = document.getElementById("m-tab-2d");
 const mTab3d = document.getElementById("m-tab-3d");
+const mNavSeg = document.getElementById("m-nav-seg");
+const mNavOrbit = document.getElementById("m-nav-orbit");
+const mNavFly = document.getElementById("m-nav-fly");
 const mBtnShare = document.getElementById("m-btn-share");
 const mBtnClose = document.getElementById("m-btn-close");
 const mobileToolBanner = document.getElementById("mobile-tool-banner");
@@ -249,7 +252,7 @@ let pendingEptJob = null;
 const loadQueue = [];
 let isProcessingQueue = false;
 
-const worker = new Worker("./las-worker.js");
+const worker = new Worker("./las-worker.js?v=17");
 
 const camera = new SceneCamera(
   canvas,
@@ -258,6 +261,10 @@ const camera = new SceneCamera(
     rngSpeed.value = String(Math.min(2500, Math.max(20, speed)));
     valSpeed.textContent = String(speed);
   }
+);
+camera.setGroundSampler(
+  (lx, ly) => estimateLocalZAt(lx, ly),
+  () => renderer.settings.zScale
 );
 
 function updateModeUI(mode) {
@@ -282,8 +289,14 @@ function updateModeUI(mode) {
 function detectAutoMobile() {
   const w = window.innerWidth || 1024;
   const h = window.innerHeight || 768;
-  const coarse = Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
-  return w <= 820 || (coarse && Math.min(w, h) <= 680);
+  const minDim = Math.min(w, h);
+  const coarse = Boolean(
+    window.matchMedia &&
+      (window.matchMedia("(pointer: coarse)").matches ||
+        window.matchMedia("(any-pointer: coarse)").matches)
+  );
+  const hasTouch = (navigator.maxTouchPoints || 0) > 0;
+  return w <= 820 || ((coarse || hasTouch) && minDim <= 560) || (coarse && minDim <= 680);
 }
 
 function getSavedUiModeOverride() {
@@ -328,6 +341,11 @@ function syncAdaptiveChrome() {
   }
   if (mTab2d) mTab2d.classList.toggle("active", viewMode === "2d");
   if (mTab3d) mTab3d.classList.toggle("active", viewMode === "3d");
+  if (mNavSeg) {
+    mNavSeg.classList.toggle("hidden", !(isMobileUi && hasScene && viewMode === "3d"));
+  }
+  if (mNavOrbit) mNavOrbit.classList.toggle("active", camera.mode === "orbit");
+  if (mNavFly) mNavFly.classList.toggle("active", camera.mode === "fly");
 
   if (mQuickIco && mQuickLbl) {
     if (viewMode === "2d") {
@@ -607,6 +625,9 @@ function openUsgsModal() {
   usgsStatusMsg.textContent = "";
   usgsModal.classList.remove("hidden");
   requestAnimationFrame(() => usgsMap.draw());
+  setTimeout(() => {
+    if (!usgsModal.classList.contains("hidden")) usgsMap.draw();
+  }, 80);
 }
 
 function closeUsgsModal() {
@@ -1449,24 +1470,22 @@ fileInput.addEventListener("change", () => {
 });
 
 function estimateLocalZAt(lx, ly) {
-  if (hillshade.hasMosaic() && hillshade.mosaicData) {
-    const col = Math.round((lx - hillshade.minX) / hillshade.cellSize);
-    const row = Math.round((hillshade.maxY - ly) / hillshade.cellSize);
-    if (col >= 0 && col < hillshade.mosaicW && row >= 0 && row < hillshade.mosaicH) {
-      const z = hillshade.mosaicData[row * hillshade.mosaicW + col];
-      if (Number.isFinite(z) && z > -9e5) return z;
-    }
+  if (hillshade.hasMosaic()) {
+    const hz = hillshade.sampleElevationLocal(lx, ly);
+    if (hz !== null && Number.isFinite(hz)) return hz;
   }
   for (const t of renderer.tiles) {
-    if (!t.dem || !t.dem.data) continue;
+    if (!t.dem || !t.dem.buffer) continue;
     const d = t.dem;
-    if (lx >= d.bounds.minX && lx <= d.bounds.maxX && ly >= d.bounds.minY && ly <= d.bounds.maxY) {
-      const col = Math.round((lx - d.bounds.minX) / d.cellSizeX);
-      const row = Math.round((d.bounds.maxY - ly) / d.cellSizeY);
-      if (col >= 0 && col < d.width && row >= 0 && row < d.height) {
-        const z = d.data[row * d.width + col];
-        if (Number.isFinite(z) && z > -9e5) return z;
-      }
+    const b = d.bounds;
+    if (lx >= b.minX && lx <= b.maxX && ly >= b.minY && ly <= b.maxY) {
+      const spanX = Math.max(b.maxX - b.minX, 1e-6);
+      const spanY = Math.max(b.maxY - b.minY, 1e-6);
+      const col = Math.max(0, Math.min(d.width - 1, Math.round(((lx - b.minX) / spanX) * (d.width - 1))));
+      const row = Math.max(0, Math.min(d.height - 1, Math.round(((ly - b.minY) / spanY) * (d.height - 1))));
+      const arr = d._f32 || (d._f32 = new Float32Array(d.buffer));
+      const z = arr[row * d.width + col];
+      if (Number.isFinite(z) && z > -9e5) return z;
     }
   }
   const b = renderer.getSceneBounds();
@@ -1719,6 +1738,18 @@ if (mBtnShare) mBtnShare.addEventListener("click", shareCurrentSpot);
 // Mobile Top Bar & Bottom Thumb Toolbar bindings
 if (mTab2d) mTab2d.addEventListener("click", () => setViewMode("2d"));
 if (mTab3d) mTab3d.addEventListener("click", () => setViewMode("3d", true));
+if (mNavOrbit) {
+  mNavOrbit.addEventListener("click", () => {
+    camera.setMode("orbit");
+    showToast("Orbit: 1-finger spin · 2-finger pan/zoom", 1900);
+  });
+}
+if (mNavFly) {
+  mNavFly.addEventListener("click", () => {
+    camera.setMode("fly");
+    showToast("Fly: Left thumb move · Right drag steer", 1900);
+  });
+}
 if (mBtnMap) {
   mBtnMap.addEventListener("click", () => {
     setMobileSheetOpen(false);
@@ -2226,13 +2257,62 @@ canvas.addEventListener("contextmenu", (e) => {
 });
 
 canvas.addEventListener("dblclick", (e) => {
-  if (viewMode !== "2d" || measureMode || pinMode || !hillshade.hasMosaic() || !worldOrigin) return;
-  const hit2d = hillshade.sampleAtClientPoint(e.clientX, e.clientY, worldOrigin);
-  if (!hit2d) return;
-  setViewMode("3d", false);
-  camera.flyToPoint(hit2d.lx, hit2d.ly, hit2d.localZ, 240, renderer.settings.zScale);
-  showToast("Flew to 2D spot in 3D (press V to return)");
+  if (measureMode || pinMode || atlasPickMode || !worldOrigin) return;
+  if (viewMode === "2d") {
+    if (!hillshade.hasMosaic()) return;
+    const hit2d = hillshade.sampleAtClientPoint(e.clientX, e.clientY, worldOrigin);
+    if (!hit2d) return;
+    setViewMode("3d", false);
+    camera.flyToPoint(hit2d.lx, hit2d.ly, hit2d.localZ, 240, renderer.settings.zScale);
+    showToast("Flew to 2D spot in 3D");
+    return;
+  }
+  const hit = renderer.pickAt(e.clientX, e.clientY, camera);
+  if (!hit) return;
+  const dist = Math.max(120, Math.min(camera.orbitDist * 0.65, 550));
+  camera.flyToPoint(hit[0], hit[1], hit[2], dist, renderer.settings.zScale);
+  showToast("Focused on terrain spot", 1400);
 });
+
+// Touch double-tap focus (2D -> Jump to 3D spot; 3D -> Focus & zoom onto tapped terrain feature)
+let lastTapTime = 0;
+let lastTapX = 0;
+let lastTapY = 0;
+canvas.addEventListener(
+  "touchend",
+  (e) => {
+    if (e.touches.length !== 0 || e.changedTouches.length !== 1) return;
+    if (measureMode || pinMode || atlasPickMode || !worldOrigin) return;
+    const moved = viewMode === "2d" ? pan2dMoved : camera.dragMoved;
+    if (moved > 10) return;
+    const t = e.changedTouches[0];
+    const now = performance.now();
+    const dt = now - lastTapTime;
+    const distPx = Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY);
+    if (dt > 40 && dt < 320 && distPx < 32) {
+      lastTapTime = 0;
+      if (viewMode === "2d") {
+        if (!hillshade.hasMosaic()) return;
+        const hit2d = hillshade.sampleAtClientPoint(t.clientX, t.clientY, worldOrigin);
+        if (!hit2d) return;
+        setViewMode("3d", false);
+        camera.flyToPoint(hit2d.lx, hit2d.ly, hit2d.localZ, 240, renderer.settings.zScale);
+        showToast("Flew to spot in 3D");
+      } else {
+        const hit = renderer.pickAt(t.clientX, t.clientY, camera);
+        if (!hit) return;
+        const dist = Math.max(120, Math.min(camera.orbitDist * 0.65, 550));
+        camera.flyToPoint(hit[0], hit[1], hit[2], dist, renderer.settings.zScale);
+        showToast("Focused on terrain spot", 1400);
+      }
+    } else {
+      lastTapTime = now;
+      lastTapX = t.clientX;
+      lastTapY = t.clientY;
+    }
+  },
+  { passive: true }
+);
 
 // ---- Waypoint Pins & GPS Helpers ----
 function addWaypointFromLocal(lx, ly, localZ) {
@@ -2912,11 +2992,20 @@ if (isStandalone) {
 }
 
 if ("serviceWorker" in navigator) {
+  let swReloaded = false;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (hadController && !swReloaded) {
+      swReloaded = true;
+      window.location.reload();
+    }
+  });
   navigator.serviceWorker
     .register("./sw.js")
     .then((reg) => {
+      reg.update().catch(() => {});
       if (reg.active || navigator.serviceWorker.controller) {
-        if (!isStandalone) pwaBadge.textContent = "Offline OK";
+        if (!isStandalone) pwaBadge.textContent = "Offline";
         pwaBadge.classList.remove("hidden");
       }
       reg.addEventListener("updatefound", () => {
@@ -2924,7 +3013,7 @@ if ("serviceWorker" in navigator) {
         if (!nw) return;
         nw.addEventListener("statechange", () => {
           if (nw.state === "activated") {
-            if (!isStandalone) pwaBadge.textContent = "Offline OK";
+            if (!isStandalone) pwaBadge.textContent = "Offline";
             pwaBadge.classList.remove("hidden");
           }
         });

@@ -5,22 +5,23 @@
 //  - Network-First with Cache Fallback for the app shell so updates arrive immediately online
 //    and the installed PWA works 100% offline.
 
-const CACHE_NAME = "lidar-viewer-shell-v16";
+const CACHE_NAME = "lidar-viewer-shell-v17";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./atlas.html",
   "./styles.css",
-  "./app.js",
-  "./camera.js",
-  "./renderer.js",
-  "./hillshade.js",
-  "./profile.js",
-  "./geo.js",
-  "./cache.js",
-  "./usgs.js",
-  "./ept.js",
-  "./las-worker.js",
+  "./styles.css?v=17",
+  "./app.js?v=17",
+  "./camera.js?v=17",
+  "./renderer.js?v=17",
+  "./hillshade.js?v=17",
+  "./profile.js?v=17",
+  "./geo.js?v=17",
+  "./cache.js?v=17",
+  "./usgs.js?v=17",
+  "./ept.js?v=17",
+  "./las-worker.js?v=17",
   "./atlas/atlas.css",
   "./atlas/schema.js",
   "./atlas/data-io.js",
@@ -39,7 +40,15 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) =>
+        Promise.all(
+          APP_SHELL.map((url) =>
+            fetch(new Request(url, { cache: "no-cache" }))
+              .then((resp) => (resp && resp.ok ? cache.put(url, resp) : null))
+              .catch(() => null)
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -72,7 +81,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: "no-cache" })
       .then((networkResp) => {
         if (networkResp && networkResp.ok && networkResp.status === 200) {
           const copy = networkResp.clone();

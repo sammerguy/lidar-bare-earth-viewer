@@ -2,7 +2,7 @@
 // Discovers QL1/QL2 raw LiDAR point clouds on AWS S3 `usgs-lidar-public` via the official
 // USGS 3DEP Elevation Index spatial query and selects intersecting LAZ octree nodes.
 
-import { latLonToMercator } from "./usgs.js";
+import { latLonToMercator } from "./usgs.js?v=17";
 
 const DEG2RAD = Math.PI / 180;
 const FT_TO_M = 0.3048;

@@ -135,6 +135,9 @@ export class SceneCamera {
 
     // Virtual mobile flight pad state (fwd, right, up in [-1..1])
     this.virtualMove = { fwd: 0, right: 0, up: 0 };
+    this._smoothVirtual = { fwd: 0, right: 0, up: 0 };
+    this.getTerrainZAt = null; // Optional callback (lx, ly) => localZ (unscaled)
+    this.getZScale = () => 1.0;
 
     this._bindEvents();
   }
@@ -223,18 +226,48 @@ export class SceneCamera {
     this._syncOrbitPos();
   }
 
+  setGroundSampler(fn, zScaleFn) {
+    this.getTerrainZAt = typeof fn === "function" ? fn : null;
+    this.getZScale = typeof zScaleFn === "function" ? zScaleFn : () => 1.0;
+  }
+
   setVirtualMove(fwd = 0, right = 0, up = 0) {
     this.virtualMove.fwd = fwd;
     this.virtualMove.right = right;
     this.virtualMove.up = up;
   }
 
+  _clampOrbitToTerrain() {
+    if (!this.getTerrainZAt) return;
+    const zScale = this.getZScale ? this.getZScale() : 1.0;
+    const gz = this.getTerrainZAt(this.target[0], this.target[1]);
+    if (gz !== null && Number.isFinite(gz)) {
+      const targetGroundZ = gz * zScale;
+      // Gently anchor orbit pivot to the actual ground elevation so 2-finger pan never drifts into sky/underground
+      this.target[2] = this.target[2] * 0.72 + targetGroundZ * 0.28;
+    }
+    this._syncOrbitPos();
+    const camGz = this.getTerrainZAt(this.pos[0], this.pos[1]);
+    if (camGz !== null && Number.isFinite(camGz)) {
+      const minCamZ = camGz * zScale + 14;
+      if (this.pos[2] < minCamZ) {
+        this.pos[2] = minCamZ;
+      }
+    }
+  }
+
   update(dt) {
     if (!this.enabled) return false;
+    // Smooth virtual joystick input for fluid mobile flight
+    const alpha = Math.min(1, dt * 14);
+    this._smoothVirtual.fwd += (this.virtualMove.fwd - this._smoothVirtual.fwd) * alpha;
+    this._smoothVirtual.right += (this.virtualMove.right - this._smoothVirtual.right) * alpha;
+    this._smoothVirtual.up += (this.virtualMove.up - this._smoothVirtual.up) * alpha;
+
     const hasVirtual =
-      Math.abs(this.virtualMove.fwd) > 0.01 ||
-      Math.abs(this.virtualMove.right) > 0.01 ||
-      Math.abs(this.virtualMove.up) > 0.01;
+      Math.abs(this._smoothVirtual.fwd) > 0.01 ||
+      Math.abs(this._smoothVirtual.right) > 0.01 ||
+      Math.abs(this._smoothVirtual.up) > 0.01;
     if (this.keys.size === 0 && !hasVirtual) return false;
     let speed = this.flySpeed;
     if (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight")) speed *= 3.0;
@@ -265,14 +298,15 @@ export class SceneCamera {
     }
 
     if (hasVirtual) {
-      dx += fwd[0] * this.virtualMove.fwd + right[0] * this.virtualMove.right;
-      dy += fwd[1] * this.virtualMove.fwd + right[1] * this.virtualMove.right;
-      dz += fwd[2] * this.virtualMove.fwd + this.virtualMove.up;
+      // Virtual joystick moves forward along look ray + horizontal strafe + smooth vertical climb/descend
+      dx += fwd[0] * this._smoothVirtual.fwd + right[0] * this._smoothVirtual.right;
+      dy += fwd[1] * this._smoothVirtual.fwd + right[1] * this._smoothVirtual.right;
+      dz += fwd[2] * this._smoothVirtual.fwd + this._smoothVirtual.up * 0.85;
     }
 
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-6) return false;
-    const mag = hasVirtual && this.keys.size === 0 ? Math.min(1, len) * step : step;
+    const mag = hasVirtual && this.keys.size === 0 ? Math.min(1, len) * step * 0.85 : step;
     dx = (dx / len) * mag;
     dy = (dy / len) * mag;
     dz = (dz / len) * mag;
@@ -429,9 +463,16 @@ export class SceneCamera {
             const dx = t.clientX - prev.x;
             const dy = t.clientY - prev.y;
             this.dragMoved += Math.hypot(dx, dy);
-            this.yaw += dx * 0.0052;
-            this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy * 0.0052));
-            if (this.mode === "orbit") this._syncOrbitPos();
+            if (this.mode === "orbit") {
+              // Natural Google Earth grab-and-spin direction + tilt clamped above terrain horizon
+              this.yaw -= dx * 0.0055;
+              this.pitch = Math.max(-1.54, Math.min(-0.08, this.pitch - dy * 0.0052));
+              this._clampOrbitToTerrain();
+            } else {
+              // Fly mode look/steer
+              this.yaw += dx * 0.0046;
+              this.pitch = Math.max(-1.52, Math.min(1.45, this.pitch - dy * 0.0046));
+            }
             prev.x = t.clientX;
             prev.y = t.clientY;
           }
@@ -460,21 +501,21 @@ export class SceneCamera {
           const fwd = this.getForward();
 
           if (this.mode === "orbit") {
-            // Pinch zoom
-            if (Math.abs(delta) > 0.25) {
-              this.orbitDist = Math.max(15, Math.min(25000, this.orbitDist * (1 - delta * 0.0045)));
+            // Smooth proportional pinch zoom
+            if (this.lastPinchDist > 8 && Math.abs(delta) > 0.25) {
+              const prevDist = Math.max(8, dist - delta);
+              const ratio = Math.max(0.75, Math.min(1.33, prevDist / dist));
+              this.orbitDist = Math.max(30, Math.min(25000, this.orbitDist * ratio));
             }
-            // 2-finger pan across terrain
-            const panScale = this.orbitDist * 0.0017;
-            const upX = right[1] * fwd[2] - right[2] * fwd[1];
-            const upY = right[2] * fwd[0] - right[0] * fwd[2];
-            const upZ = right[0] * fwd[1] - right[1] * fwd[0];
-            this.target[0] += (-right[0] * mdx + upX * mdy) * panScale;
-            this.target[1] += (-right[1] * mdx + upY * mdy) * panScale;
-            this.target[2] += (-right[2] * mdx + upZ * mdy) * panScale;
-            this._syncOrbitPos();
+            // Ground-locked horizontal XY pan across terrain surface (never drifts into sky or underground!)
+            const panScale = this.orbitDist * 0.0021;
+            const fwdHorizX = Math.sin(this.yaw);
+            const fwdHorizY = Math.cos(this.yaw);
+            this.target[0] += (-right[0] * mdx + fwdHorizX * mdy) * panScale;
+            this.target[1] += (-right[1] * mdx + fwdHorizY * mdy) * panScale;
+            this._clampOrbitToTerrain();
           } else {
-            // Pinch forward/backward dolly + 2-finger lateral/vertical strafe
+            // Fly mode: pinch dolly + 2-finger lateral/vertical strafe
             const step = delta * Math.max(1.5, this.flySpeed * 0.008);
             const panScale = this.flySpeed * 0.0022;
             this.pos[0] += fwd[0] * step - right[0] * mdx * panScale;

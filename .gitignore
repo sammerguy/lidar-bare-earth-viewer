@@ -28,8 +28,11 @@ renders/
 exports/
 bundles/
 
-# Python & OS clutter
+# Python, recordings & OS clutter
 __pycache__/
 *.pyc
+*.mp4
+*.mov
+*.webm
 .DS_Store
 Thumbs.db
