@@ -1,4 +1,4 @@
-// Interactive FugroViewer-Style Elevation Cross-Section Chart & 2D Map Measurement Overlay
+// Interactive Elevation Cross-Section Chart & 2D Map Measurement Overlay
 
 function niceStep(range, targetTicks) {
   if (range <= 0) return 1;

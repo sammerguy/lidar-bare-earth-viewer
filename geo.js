@@ -82,7 +82,45 @@ export function createMercatorLocalProjector(centerMx, centerMy, centerLat, unit
       const lat = (2 * Math.atan(Math.exp(my / R)) - Math.PI / 2) * RAD2DEG;
       return { lat, lon };
     },
+    fromLatLon(lat, lon) {
+      const clamped = Math.max(-85.05112878, Math.min(85.05112878, lat));
+      const mx = R * lon * DEG2RAD;
+      const my = R * Math.log(Math.tan(Math.PI / 4 + (clamped * DEG2RAD) / 2));
+      const x = ((mx - centerMx) * cosLat) / toMeters;
+      const y = ((my - centerMy) * cosLat) / toMeters;
+      return { x, y };
+    },
   };
+}
+
+function attachNumericalInverse(proj) {
+  if (!proj || typeof proj.toLatLon !== "function") return proj;
+  proj.fromLatLon = function fromLatLon(targetLat, targetLon, hintX = 0, hintY = 0) {
+    let x = Number.isFinite(hintX) ? hintX : 0;
+    let y = Number.isFinite(hintY) ? hintY : 0;
+    const eps = 10.0;
+    for (let iter = 0; iter < 8; iter++) {
+      const cur = proj.toLatLon(x, y);
+      const dLat = targetLat - cur.lat;
+      const dLon = targetLon - cur.lon;
+      if (Math.abs(dLat) < 1e-8 && Math.abs(dLon) < 1e-8) break;
+      const px = proj.toLatLon(x + eps, y);
+      const py = proj.toLatLon(x, y + eps);
+      const j00 = (px.lat - cur.lat) / eps;
+      const j01 = (py.lat - cur.lat) / eps;
+      const j10 = (px.lon - cur.lon) / eps;
+      const j11 = (py.lon - cur.lon) / eps;
+      const det = j00 * j11 - j01 * j10;
+      if (!Number.isFinite(det) || Math.abs(det) < 1e-18) break;
+      const dx = (dLat * j11 - dLon * j01) / det;
+      const dy = (j00 * dLon - j10 * dLat) / det;
+      x += dx;
+      y += dy;
+      if (Math.abs(dx) < 1e-4 && Math.abs(dy) < 1e-4) break;
+    }
+    return { x, y };
+  };
+  return proj;
 }
 
 export function createCrsProjector(wkt) {
@@ -153,7 +191,7 @@ export function createCrsProjector(wkt) {
     const rho0 = a * F * Math.pow(t0, n);
     const signN = n >= 0 ? 1 : -1;
 
-    return {
+    return attachNumericalInverse({
       type: "LCC_2SP",
       toLatLon(x, y) {
         const dx = x * toMeters - fe;
@@ -175,7 +213,7 @@ export function createCrsProjector(wkt) {
         const lon = lon0 + theta / n;
         return { lat: phi * RAD2DEG, lon: lon * RAD2DEG };
       },
-    };
+    });
   }
 
   // 2. Transverse Mercator (UTM & State Plane TM zones)
@@ -204,7 +242,7 @@ export function createCrsProjector(wkt) {
 
     const M0 = meridionalArc(phi0);
 
-    return {
+    return attachNumericalInverse({
       type: "TM",
       toLatLon(x, y) {
         const xm = x * toMeters - fe;
@@ -244,10 +282,28 @@ export function createCrsProjector(wkt) {
 
         return { lat: lat * RAD2DEG, lon: lon * RAD2DEG };
       },
-    };
+    });
   }
 
   return null;
+}
+
+export function buildGeoJson(waypoints, units = "ft") {
+  const features = waypoints
+    .filter((w) => w.lat !== null && w.lon !== null)
+    .map((w) => ({
+      type: "Feature",
+      geometry: {
+        type: "Point",
+        coordinates: [Number(w.lon.toFixed(7)), Number(w.lat.toFixed(7))],
+      },
+      properties: {
+        name: w.name,
+        elevation: Number(w.z.toFixed(2)),
+        units,
+      },
+    }));
+  return JSON.stringify({ type: "FeatureCollection", features }, null, 2) + "\n";
 }
 
 function escapeXml(str) {

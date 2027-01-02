@@ -2,9 +2,10 @@ import { PointCloudRenderer } from "./renderer.js";
 import { SceneCamera } from "./camera.js";
 import { HillshadeRenderer } from "./hillshade.js";
 import { ElevationProfileChart, drawOverlay2D } from "./profile.js";
-import { createCrsProjector, createMercatorLocalProjector, buildGpx, buildKml, downloadTextFile } from "./geo.js";
+import { createCrsProjector, createMercatorLocalProjector, buildGeoJson, buildGpx, buildKml, downloadTextFile } from "./geo.js";
 import { makeDemCacheKey, getCachedDem, putCachedDem, getDemCacheStats, clearDemCache } from "./cache.js";
-import { UsgsMapPicker, fetchUsgs3depTile, geocodeSearch } from "./usgs.js";
+import { UsgsMapPicker, fetchUsgs3depTile, geocodeSearch, geocodeSuggest } from "./usgs.js";
+import { discoverUsgsEptDataset, collectEptNodes } from "./ept.js";
 
 const canvas = document.getElementById("gl-canvas");
 const overlay2d = document.getElementById("overlay-2d");
@@ -31,12 +32,46 @@ const sidebarLocalChips = document.getElementById("sidebar-local-chips");
 const sidebar = document.getElementById("sidebar");
 const sidebarOpenBtn = document.getElementById("sidebar-open-btn");
 const sidebarCloseBtn = document.getElementById("sidebar-close-btn");
+const sheetBackdrop = document.getElementById("sheet-backdrop");
+const sheetGrabBar = document.getElementById("sheet-grab-bar");
+const btnUiModeToggle = document.getElementById("btn-ui-mode-toggle");
+
+// Desktop top-right actions & Mobile adaptive chrome
+const viewportTopActions = document.getElementById("viewport-top-actions");
+const btnShareSpot = document.getElementById("btn-share-spot");
+const btnCloseScene = document.getElementById("btn-close-scene");
+const mobileTopBar = document.getElementById("mobile-top-bar");
+const mTab2d = document.getElementById("m-tab-2d");
+const mTab3d = document.getElementById("m-tab-3d");
+const mBtnShare = document.getElementById("m-btn-share");
+const mBtnClose = document.getElementById("m-btn-close");
+const mobileToolBanner = document.getElementById("mobile-tool-banner");
+const mToolBannerText = document.getElementById("m-tool-banner-text");
+const mToolBannerDone = document.getElementById("m-tool-banner-done");
+const mobileFlyPad = document.getElementById("mobile-fly-pad");
+const flyStickBase = document.getElementById("fly-stick-base");
+const flyStickKnob = document.getElementById("fly-stick-knob");
+const btnFlyUp = document.getElementById("btn-fly-up");
+const btnFlyDown = document.getElementById("btn-fly-down");
+const mobileBottomBar = document.getElementById("mobile-bottom-bar");
+const mBtnMap = document.getElementById("m-btn-map");
+const mBtnQuick = document.getElementById("m-btn-quick");
+const mQuickIco = document.getElementById("m-quick-ico");
+const mQuickLbl = document.getElementById("m-quick-lbl");
+const mBtnMeasure = document.getElementById("m-btn-measure");
+const mBtnPin = document.getElementById("m-btn-pin");
+const mBtnControls = document.getElementById("m-btn-controls");
 
 const progressBox = document.getElementById("progress-box");
 const progressName = document.getElementById("progress-name");
 const progressPct = document.getElementById("progress-pct");
 const progressFill = document.getElementById("progress-fill");
 const progressStatus = document.getElementById("progress-status");
+const floatingProgress = document.getElementById("floating-progress");
+const fpName = document.getElementById("fp-name");
+const fpPct = document.getElementById("fp-pct");
+const fpFill = document.getElementById("fp-fill");
+const fpStatus = document.getElementById("fp-status");
 
 const crsLabel = document.getElementById("crs-label");
 const tileListEl = document.getElementById("tile-list");
@@ -78,6 +113,11 @@ const btnViewFit = document.getElementById("btn-view-fit");
 const btnMeasure = document.getElementById("btn-measure");
 const btnPin3d = document.getElementById("btn-pin-3d");
 const btnClearMeasure = document.getElementById("btn-clear-measure");
+const rowAtlas3d = document.getElementById("row-atlas-3d");
+const btnAtlasPick3d = document.getElementById("btn-atlas-pick-3d");
+const rowAtlas2d = document.getElementById("row-atlas-2d");
+const btnAtlasPick2d = document.getElementById("btn-atlas-pick-2d");
+const btnUsgsSendAtlas = document.getElementById("btn-usgs-send-atlas");
 
 const legend = document.getElementById("legend");
 const legendBar = document.getElementById("legend-bar");
@@ -132,6 +172,7 @@ const btnExportPgw = document.getElementById("btn-export-pgw");
 
 const wpCountEl = document.getElementById("wp-count");
 const wpListEl = document.getElementById("wp-list");
+const btnExportGeojson = document.getElementById("btn-export-geojson");
 const btnExportGpx = document.getElementById("btn-export-gpx");
 const btnExportKml = document.getElementById("btn-export-kml");
 const btnClearWps = document.getElementById("btn-clear-wps");
@@ -144,14 +185,20 @@ const btnHeroUsgs = document.getElementById("btn-hero-usgs");
 const btnSidebarUsgs = document.getElementById("btn-sidebar-usgs");
 const usgsModal = document.getElementById("usgs-modal");
 const btnUsgsClose = document.getElementById("btn-usgs-close");
+const btnUsgsDesktopMode = document.getElementById("btn-usgs-desktop-mode");
+const btnHeroDesktopMode = document.getElementById("btn-hero-desktop-mode");
+const btnUsgsLocalFile = document.getElementById("btn-usgs-local-file");
 const usgsSearchForm = document.getElementById("usgs-search-form");
 const usgsSearchInput = document.getElementById("usgs-search-input");
+const usgsSuggestions = document.getElementById("usgs-suggestions");
 const btnMapSat = document.getElementById("btn-map-sat");
 const btnMapStreet = document.getElementById("btn-map-street");
 const usgsMapCanvas = document.getElementById("usgs-map-canvas");
 const btnMapZin = document.getElementById("btn-map-zin");
 const btnMapZout = document.getElementById("btn-map-zout");
+const btnMapLocate = document.getElementById("btn-map-locate");
 const usgsCenterBadge = document.getElementById("usgs-center-badge");
+const selUsgsSource = document.getElementById("sel-usgs-source");
 const selUsgsBox = document.getElementById("sel-usgs-box");
 const usgsStatusMsg = document.getElementById("usgs-status-msg");
 const btnUsgsLoad = document.getElementById("btn-usgs-load");
@@ -164,6 +211,9 @@ const btnProfileCsv = document.getElementById("btn-profile-csv");
 const btnProfileClose = document.getElementById("btn-profile-close");
 
 // Application State
+const UI_MODE_STORAGE_KEY = "lidar_ui_mode_override_v1";
+let isMobileUi = false;
+let mobileSheetOpen = false;
 let viewMode = "3d"; // "3d" | "2d"
 let demDirty = false;
 let hasFitted2d = false;
@@ -179,12 +229,23 @@ const profileChart = new ElevationProfileChart(profileCanvas, (sample) => {
 let sceneUnits = "ft";
 let measureMode = false;
 let pinMode = false;
+let atlasPickMode = false;
+const IS_LOCAL_HOST =
+  window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+const ATLAS_BRIDGE_CHANNEL =
+  IS_LOCAL_HOST && typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel("local-atlas-bridge")
+    : null;
+const ATLAS_QUEUE_KEY = "earthworks_local_atlas_inbox_v1";
+const HS_ID_TO_NAME = ["hillshade", "multidir", "slope", "blend", "lrm", "elev", "rrim"];
 let hsPrevMode = 2; // Default Space blink partner: Inverted Slope (Earthworks)
 let nextTileId = 1;
 let nextWpId = 1;
 let toastTimer = null;
 let pendingCacheEntry = null;
 let activeJobMeta = null;
+let pendingGeoJsonFeatures = null;
+let pendingEptJob = null;
 const loadQueue = [];
 let isProcessingQueue = false;
 
@@ -202,6 +263,7 @@ const camera = new SceneCamera(
 function updateModeUI(mode) {
   btnModeFly.classList.toggle("active", mode === "fly");
   btnModeOrbit.classList.toggle("active", mode === "orbit");
+  syncAdaptiveChrome();
   if (viewMode === "2d") {
     hudHint.innerHTML =
       "<b>2D Hillshade:</b> Drag pan · Scroll zoom · <b>M</b> or Shift+Click for Measure &amp; Cross-Section · V switch 3D";
@@ -213,6 +275,236 @@ function updateModeUI(mode) {
   } else {
     hudHint.innerHTML =
       "<b>Orbit:</b> Left-drag orbit · Right-drag pan · Scroll zoom · W/A/S/D pan · V switch 2D Hillshade";
+  }
+}
+
+// ---- Adaptive Device Detection & Mobile/Desktop Chrome ----
+function detectAutoMobile() {
+  const w = window.innerWidth || 1024;
+  const h = window.innerHeight || 768;
+  const coarse = Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  return w <= 820 || (coarse && Math.min(w, h) <= 680);
+}
+
+function getSavedUiModeOverride() {
+  try {
+    const v = localStorage.getItem(UI_MODE_STORAGE_KEY);
+    return v === "mobile" || v === "desktop" ? v : "";
+  } catch {
+    return "";
+  }
+}
+
+function setMobileSheetOpen(open) {
+  mobileSheetOpen = Boolean(open);
+  if (!isMobileUi) {
+    if (sheetBackdrop) sheetBackdrop.classList.add("hidden");
+    return;
+  }
+  sidebar.classList.toggle("hidden", !mobileSheetOpen);
+  if (sheetBackdrop) sheetBackdrop.classList.toggle("hidden", !mobileSheetOpen);
+  if (mBtnControls) mBtnControls.classList.toggle("accent-active", mobileSheetOpen);
+}
+
+function syncAdaptiveChrome() {
+  const hasScene = renderer.tiles.length > 0;
+  const hasGps = Boolean(hasScene && worldOrigin && crsProjector);
+
+  if (viewportTopActions) {
+    viewportTopActions.classList.toggle("hidden", !hasScene || isMobileUi);
+  }
+  if (btnShareSpot) {
+    btnShareSpot.classList.toggle("hidden", !hasGps);
+  }
+
+  if (mobileTopBar) {
+    mobileTopBar.classList.toggle("hidden", !(isMobileUi && hasScene));
+  }
+  if (mobileBottomBar) {
+    mobileBottomBar.classList.toggle("hidden", !(isMobileUi && hasScene));
+  }
+  if (mBtnShare) {
+    mBtnShare.classList.toggle("hidden", !hasGps);
+  }
+  if (mTab2d) mTab2d.classList.toggle("active", viewMode === "2d");
+  if (mTab3d) mTab3d.classList.toggle("active", viewMode === "3d");
+
+  if (mQuickIco && mQuickLbl) {
+    if (viewMode === "2d") {
+      mQuickIco.textContent = "⚡";
+      mQuickLbl.textContent = "Flip";
+    } else {
+      mQuickIco.textContent = "⌖";
+      mQuickLbl.textContent = "Reset";
+    }
+  }
+  if (mBtnMeasure) mBtnMeasure.classList.toggle("active", measureMode);
+  if (mBtnPin) mBtnPin.classList.toggle("pin-active", pinMode);
+  if (mBtnControls) mBtnControls.classList.toggle("accent-active", isMobileUi && mobileSheetOpen);
+
+  if (mobileToolBanner && mToolBannerText) {
+    const showToolBanner = isMobileUi && hasScene && (measureMode || pinMode);
+    mobileToolBanner.classList.toggle("hidden", !showToolBanner);
+    if (pinMode) {
+      mToolBannerText.textContent = "Tap terrain to drop a GPS pin";
+    } else if (measureMode) {
+      mToolBannerText.textContent =
+        renderer.measurePoints.length === 1
+          ? "Tap Point B for Cross-Section"
+          : "Tap Point A on terrain to measure";
+    }
+  }
+
+  const showFlyPad = isMobileUi && hasScene && viewMode === "3d" && camera.mode === "fly";
+  if (mobileFlyPad) {
+    mobileFlyPad.classList.toggle("hidden", !showFlyPad);
+  }
+  if (!showFlyPad) {
+    camera.setVirtualMove(0, 0, 0);
+  }
+}
+
+function applyUiMode(mode, { isInitial = false } = {}) {
+  const nextMobile = mode === "mobile";
+  const changed = nextMobile !== isMobileUi || isInitial;
+  isMobileUi = nextMobile;
+
+  document.body.classList.toggle("ui-mobile", isMobileUi);
+  document.body.classList.toggle("ui-desktop", !isMobileUi);
+
+  renderer.setDeviceProfile({ isMobile: isMobileUi });
+  hillshade.setDeviceProfile({ isMobile: isMobileUi });
+
+  if (btnUiModeToggle) {
+    btnUiModeToggle.textContent = isMobileUi ? "🖥 Desktop" : "📱 Mobile";
+    btnUiModeToggle.title = isMobileUi
+      ? "Switch to Desktop sidebar layout"
+      : "Switch to Mobile touch layout";
+  }
+
+  if (isMobileUi) {
+    if (isInitial) {
+      if (selUsgsSource) selUsgsSource.value = "ept_high";
+      heroDemRes.value = "fast";
+      sidebarDemRes.value = "fast";
+      renderer.settings.pointBudget = 1_000_000;
+      rngBudget.value = "1.0";
+      valBudget.textContent = "1.0M";
+    }
+    if (changed) {
+      camera.setMode("orbit");
+      setMobileSheetOpen(false);
+    }
+  } else if (changed) {
+    mobileSheetOpen = false;
+    if (sheetBackdrop) sheetBackdrop.classList.add("hidden");
+    sidebar.classList.remove("hidden");
+    sidebarOpenBtn.classList.add("hidden");
+  }
+
+  syncAdaptiveChrome();
+  if (viewMode === "2d" && hillshade.hasMosaic()) {
+    hillshade.fitView(!sidebar.classList.contains("hidden"));
+  }
+  if (!profilePanel.classList.contains("hidden")) {
+    profileChart.draw();
+  }
+  if (!usgsModal.classList.contains("hidden")) {
+    requestAnimationFrame(() => usgsMap.draw());
+  }
+}
+
+function closeScene({ reopenMobilePicker = true } = {}) {
+  renderer.clearAllTiles();
+  renderer.waypoints = [];
+  refreshWaypointList();
+  clearMeasurements();
+  setMeasureMode(false);
+  setPinMode(false);
+  setAtlasPickMode(false);
+  worldOrigin = null;
+  crsProjector = null;
+  demDirty = true;
+  hasFitted2d = false;
+  syncDemMosaic(false);
+  refreshTileList();
+  updateLegend();
+  if (isMobileUi) {
+    setMobileSheetOpen(false);
+  }
+  syncAdaptiveChrome();
+  showToast("Scene closed");
+  if (isMobileUi && reopenMobilePicker) {
+    openUsgsModal();
+  }
+}
+
+function getCurrentSpotShareUrl() {
+  if (renderer.tiles.length === 0 || !worldOrigin || !crsProjector) return null;
+  let gps = null;
+  const b = renderer.getSceneBounds();
+  if (viewMode === "2d" && hillshade.hasMosaic()) {
+    const c = hillshade.getViewportCenterLocal(!sidebar.classList.contains("hidden"));
+    if (c) {
+      gps = crsProjector.toLatLon(c.lx + worldOrigin.x, c.ly + worldOrigin.y);
+    }
+  } else if (camera.mode === "orbit" && camera.target) {
+    gps = crsProjector.toLatLon(camera.target[0] + worldOrigin.x, camera.target[1] + worldOrigin.y);
+  }
+  if (!gps && b) {
+    const cx = (b.minX + b.maxX) * 0.5 + worldOrigin.x;
+    const cy = (b.minY + b.maxY) * 0.5 + worldOrigin.y;
+    gps = crsProjector.toLatLon(cx, cy);
+  }
+  if (!gps || !Number.isFinite(gps.lat) || !Number.isFinite(gps.lon)) return null;
+
+  let span = 3000;
+  if (b) {
+    const rawSpan = Math.max(b.maxX - b.minX, b.maxY - b.minY);
+    if (Number.isFinite(rawSpan) && rawSpan > 500) {
+      span = Math.max(1500, Math.min(12000, Math.round(rawSpan / 500) * 500));
+    }
+  }
+
+  const params = new URLSearchParams({
+    lat: gps.lat.toFixed(6),
+    lon: gps.lon.toFixed(6),
+    span: String(span),
+    mode: viewMode,
+    hsMode: HS_ID_TO_NAME[hillshade.settings.mode] || "hillshade",
+    az: String(Math.round(viewMode === "2d" ? hillshade.settings.azimuthDeg : renderer.settings.sunAzDeg)),
+    alt: String(Math.round(viewMode === "2d" ? hillshade.settings.altitudeDeg : renderer.settings.sunAltDeg)),
+  });
+  return {
+    lat: gps.lat,
+    lon: gps.lon,
+    url: `${window.location.origin}${window.location.pathname}#${params.toString()}`,
+  };
+}
+
+async function shareCurrentSpot() {
+  const spot = getCurrentSpotShareUrl();
+  if (!spot) {
+    showToast("Load a georeferenced USGS or LAS tile first");
+    return;
+  }
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: "LiDAR Bare-Earth Terrain Spot",
+        text: `Explore this bare-earth LiDAR spot (${spot.lat.toFixed(5)}, ${spot.lon.toFixed(5)})`,
+        url: spot.url,
+      });
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(spot.url);
+    showToast("🔗 Copied shareable spot link!", 2400);
+  } catch {
+    prompt("Copy shareable spot link:", spot.url);
   }
 }
 
@@ -228,6 +520,32 @@ function syncDemMosaic(forceFit = false) {
   } else {
     hsDemMeta.textContent = "Load .las tiles to build DEM";
     hasFitted2d = false;
+  }
+}
+
+function setProgressVisibility(visible) {
+  progressBox.classList.toggle("hidden", !visible);
+  if (floatingProgress) {
+    const showFloat = visible && (isMobileUi || sidebar.classList.contains("hidden"));
+    floatingProgress.classList.toggle("hidden", !showFloat);
+  }
+}
+
+function updateProgressUI({ name, pct, status }) {
+  if (name !== undefined) {
+    progressName.textContent = name;
+    if (fpName) fpName.textContent = name;
+  }
+  if (pct !== undefined) {
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    progressPct.textContent = `${clamped}%`;
+    progressFill.style.width = `${clamped}%`;
+    if (fpPct) fpPct.textContent = `${clamped}%`;
+    if (fpFill) fpFill.style.width = `${clamped}%`;
+  }
+  if (status !== undefined) {
+    progressStatus.textContent = status;
+    if (fpStatus) fpStatus.textContent = status;
   }
 }
 
@@ -292,12 +610,16 @@ function openUsgsModal() {
 }
 
 function closeUsgsModal() {
+  hideUsgsSuggestions();
   usgsModal.classList.add("hidden");
 }
 
 btnHeroUsgs.addEventListener("click", openUsgsModal);
 btnSidebarUsgs.addEventListener("click", openUsgsModal);
 btnUsgsClose.addEventListener("click", closeUsgsModal);
+if (btnUsgsLocalFile) {
+  btnUsgsLocalFile.addEventListener("click", () => fileInput.click());
+}
 usgsModal.addEventListener("click", (e) => {
   if (e.target === usgsModal) closeUsgsModal();
 });
@@ -314,12 +636,157 @@ btnMapStreet.addEventListener("click", () => {
 });
 btnMapZin.addEventListener("click", () => usgsMap.zoomBy(1));
 btnMapZout.addEventListener("click", () => usgsMap.zoomBy(-1));
+if (btnMapLocate) {
+  btnMapLocate.addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      usgsStatusMsg.textContent = "GPS location is not supported in this browser";
+      return;
+    }
+    usgsStatusMsg.textContent = "Locating via GPS…";
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        usgsMap.setCenter(latitude, longitude, 15);
+        usgsStatusMsg.textContent = `Centered on your GPS (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`;
+      },
+      (err) => {
+        usgsStatusMsg.textContent =
+          err && err.code === 1
+            ? "Location permission denied"
+            : "Unable to get GPS location";
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  });
+}
 selUsgsBox.addEventListener("change", () => {
   usgsMap.setBoxFeet(parseInt(selUsgsBox.value, 10) || 3000);
+});
+if (selUsgsSource) {
+  selUsgsSource.addEventListener("change", () => {
+    if (isMobileUi && selUsgsSource.value === "ept_ultra") {
+      usgsStatusMsg.textContent = "Tip: Ultra uses more mobile RAM — Fast or 1m DEM is safer on phones";
+    } else if (usgsStatusMsg.textContent.startsWith("Tip: Ultra")) {
+      usgsStatusMsg.textContent = "";
+    }
+  });
+}
+
+// Live autocomplete dropdown for USGS US place-name search (ArcGIS -> Photon -> Nominatim)
+let suggestTimer = null;
+let suggestAbort = null;
+let suggestItems = [];
+let suggestActiveIdx = -1;
+
+function hideUsgsSuggestions() {
+  if (!usgsSuggestions) return;
+  usgsSuggestions.classList.add("hidden");
+  usgsSuggestions.innerHTML = "";
+  suggestItems = [];
+  suggestActiveIdx = -1;
+}
+
+function selectUsgsSuggestion(item) {
+  if (!item) return;
+  usgsSearchInput.value = item.label;
+  hideUsgsSuggestions();
+  usgsMap.setCenter(item.lat, item.lon, 14);
+  usgsStatusMsg.textContent = "";
+}
+
+function renderUsgsSuggestions(items) {
+  if (!usgsSuggestions) return;
+  suggestItems = items;
+  suggestActiveIdx = -1;
+  if (!items || items.length === 0) {
+    hideUsgsSuggestions();
+    return;
+  }
+  usgsSuggestions.innerHTML = "";
+  items.forEach((item, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "usgs-sug-item";
+    btn.setAttribute("role", "option");
+    btn.innerHTML = `
+      <span class="usgs-sug-main">${escapeHtml(item.label)}</span>
+      <span class="usgs-sug-sub">${escapeHtml(item.sub || "")}</span>
+    `;
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      selectUsgsSuggestion(item);
+    });
+    btn.addEventListener("click", () => selectUsgsSuggestion(item));
+    btn.dataset.idx = String(idx);
+    usgsSuggestions.appendChild(btn);
+  });
+  usgsSuggestions.classList.remove("hidden");
+}
+
+function highlightUsgsSuggestion(nextIdx) {
+  if (!usgsSuggestions || suggestItems.length === 0) return;
+  suggestActiveIdx = ((nextIdx % suggestItems.length) + suggestItems.length) % suggestItems.length;
+  const rows = usgsSuggestions.querySelectorAll(".usgs-sug-item");
+  rows.forEach((r, i) => r.classList.toggle("active", i === suggestActiveIdx));
+}
+
+usgsSearchInput.addEventListener("input", () => {
+  const q = usgsSearchInput.value.trim();
+  if (suggestTimer) clearTimeout(suggestTimer);
+  if (suggestAbort) {
+    suggestAbort.abort();
+    suggestAbort = null;
+  }
+  if (q.length < 2) {
+    hideUsgsSuggestions();
+    return;
+  }
+  suggestTimer = setTimeout(async () => {
+    const ctrl = new AbortController();
+    suggestAbort = ctrl;
+    try {
+      const list = await geocodeSuggest(q, ctrl.signal);
+      if (suggestAbort === ctrl) {
+        renderUsgsSuggestions(list);
+      }
+    } catch (err) {
+      if (!err || err.name !== "AbortError") {
+        hideUsgsSuggestions();
+      }
+    }
+  }, 240);
+});
+
+usgsSearchInput.addEventListener("keydown", (e) => {
+  if (!usgsSuggestions || usgsSuggestions.classList.contains("hidden") || suggestItems.length === 0) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    highlightUsgsSuggestion(suggestActiveIdx + 1);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    highlightUsgsSuggestion(suggestActiveIdx <= 0 ? suggestItems.length - 1 : suggestActiveIdx - 1);
+  } else if (e.key === "Enter" && suggestActiveIdx >= 0) {
+    e.preventDefault();
+    selectUsgsSuggestion(suggestItems[suggestActiveIdx]);
+  } else if (e.key === "Escape") {
+    hideUsgsSuggestions();
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!usgsSuggestions || usgsSuggestions.classList.contains("hidden")) return;
+  if (!e.target.closest(".usgs-search-wrap")) {
+    hideUsgsSuggestions();
+  }
 });
 
 usgsSearchForm.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (suggestActiveIdx >= 0 && suggestItems[suggestActiveIdx]) {
+    selectUsgsSuggestion(suggestItems[suggestActiveIdx]);
+    return;
+  }
+  hideUsgsSuggestions();
   const q = usgsSearchInput.value.trim();
   if (!q) return;
   usgsStatusMsg.textContent = "Searching…";
@@ -336,56 +803,235 @@ usgsSearchForm.addEventListener("submit", async (e) => {
   }
 });
 
+const HS_MODE_NAME_TO_ID = {
+  hillshade: 0,
+  multidir: 1,
+  slope: 2,
+  blend: 3,
+  lrm: 4,
+  elev: 5,
+  rrim: 6,
+};
+
+function applyStreamedTileToScene(tilePayload, { lat, lon, mode, hsMode, az, alt, label }) {
+  // Replace existing scene cleanly so coordinates, GPS projector, and bounds match streamed tile
+  renderer.clearAllTiles();
+  renderer.waypoints = [];
+  refreshWaypointList();
+  clearMeasurements();
+
+  worldOrigin = tilePayload.origin;
+  sceneUnits = "ft";
+  crsProjector = createMercatorLocalProjector(
+    tilePayload.mercatorCenter.mx,
+    tilePayload.mercatorCenter.my,
+    tilePayload.mercatorCenter.lat,
+    "ft"
+  );
+  crsLabel.textContent = tilePayload.header.crsName;
+  crsLabel.title = tilePayload.header.crsName;
+
+  // Ensure Solid TIN mode is active so USGS DEM/EPT renders immediately in 3D
+  if (renderer.settings.surfaceMode === "points") {
+    renderer.settings.surfaceMode = "mesh";
+    selSurface.value = "mesh";
+  }
+
+  // Optional sun & 2D relief presets
+  if (Number.isFinite(az)) {
+    const a = ((az % 360) + 360) % 360;
+    renderer.settings.sunAzDeg = a;
+    hillshade.settings.azimuthDeg = a;
+    rngSunAz3d.value = String(Math.round(a));
+    valSunAz3d.textContent = `${Math.round(a)}°`;
+    updateSunDialVisual();
+  }
+  if (Number.isFinite(alt)) {
+    const el = Math.max(5, Math.min(85, alt));
+    renderer.settings.sunAltDeg = el;
+    hillshade.settings.altitudeDeg = el;
+    rngSunAlt3d.value = String(Math.round(el));
+    valSunAlt3d.textContent = `${Math.round(el)}°`;
+    updateSunDialVisual();
+  }
+  if (hsMode !== null && hsMode !== undefined && hsMode !== "") {
+    const resolved =
+      typeof hsMode === "number"
+        ? hsMode
+        : /^\d+$/.test(String(hsMode))
+          ? parseInt(String(hsMode), 10)
+          : HS_MODE_NAME_TO_ID[String(hsMode).toLowerCase()];
+    if (Number.isInteger(resolved) && resolved >= 0 && resolved <= 6) {
+      hillshade.settings.mode = resolved;
+      selHsMode.value = String(resolved);
+      rowHsLrm.classList.toggle("hidden", resolved !== 4 && resolved !== 6);
+    }
+  }
+
+  renderer.addTile(tilePayload);
+  demDirty = true;
+  hasFitted2d = false;
+  emptyState.classList.add("hidden");
+  refreshTileList();
+  updateLegend();
+
+  const targetMode = mode || (isMobileUi ? "2d" : viewMode);
+  if (targetMode === "2d" && viewMode !== "2d") {
+    setViewMode("2d", false);
+  } else if (targetMode === "3d" && viewMode !== "3d") {
+    setViewMode("3d", false);
+  }
+
+  camera.fitBounds(renderer.getSceneBounds(), "iso", renderer.settings.zScale);
+  if (viewMode === "2d") {
+    syncDemMosaic(true);
+  }
+  if (isMobileUi) {
+    setMobileSheetOpen(false);
+  }
+  syncAdaptiveChrome();
+
+  // Drop a labeled center pin if requested (e.g. from local Atlas deep-link)
+  if (label && label.trim()) {
+    const centerZ = estimateLocalZAt(0, 0);
+    renderer.waypoints.push({
+      id: nextWpId++,
+      name: label.trim().slice(0, 120),
+      lx: 0,
+      ly: 0,
+      localZ: centerZ,
+      x: worldOrigin.x,
+      y: worldOrigin.y,
+      z: worldOrigin.z + centerZ,
+      lat,
+      lon,
+    });
+    refreshWaypointList();
+  }
+  if (pendingGeoJsonFeatures) {
+    applyGeoJsonFeaturesToScene(pendingGeoJsonFeatures);
+  }
+}
+
+async function fetchUsgsEptTile({ lat, lon, boxFeet, detail = "ultra", onStatus }) {
+  const dataset = await discoverUsgsEptDataset(lat, lon, onStatus);
+  if (!dataset) return null;
+
+  if (onStatus) {
+    onStatus(`Found ${dataset.workunit} (${dataset.ql}) — scanning octree…`);
+  }
+  const plan = await collectEptNodes({
+    baseUrl: dataset.baseUrl,
+    ept: dataset.ept,
+    lat,
+    lon,
+    boxFeet,
+    detail,
+    mobileSafe: isMobileUi,
+    onStatus,
+  });
+
+  if (!plan.nodes || plan.nodes.length === 0) return null;
+
+  const jobId = nextTileId++;
+  return await new Promise((resolve, reject) => {
+    pendingEptJob = { id: jobId, resolve, reject, onStatus };
+    worker.postMessage({
+      type: "loadUsgsEpt",
+      id: jobId,
+      baseUrl: dataset.baseUrl,
+      ept: dataset.ept,
+      nodes: plan.nodes,
+      lat,
+      lon,
+      boxFeet,
+      mercatorCenter: plan.mercatorCenter,
+      queryBoundsMerc: plan.queryBoundsMerc,
+      workunit: dataset.workunit,
+      ql: dataset.ql,
+      estSpacingFt: plan.estSpacingFt,
+      importMode: sidebarImportMode.value,
+      demResMode: sidebarDemRes.value,
+      isMobile: isMobileUi,
+    });
+  });
+}
+
+async function streamUsgsAt({
+  lat,
+  lon,
+  boxFeet = 3000,
+  source = "ept_ultra", // "ept_ultra" | "ept_high" | "dem_1m"
+  mode = null,
+  hsMode = null,
+  az = null,
+  alt = null,
+  label = "",
+  onStatus = null,
+}) {
+  const clampedSpan = Math.max(1000, Math.min(12000, Math.round(Number(boxFeet) || 3000)));
+  let tilePayload = null;
+
+  if (source === "ept_ultra" || source === "ept_high") {
+    try {
+      tilePayload = await fetchUsgsEptTile({
+        lat,
+        lon,
+        boxFeet: clampedSpan,
+        detail: source === "ept_ultra" ? "ultra" : "high",
+        onStatus,
+      });
+      if (!tilePayload && onStatus) {
+        onStatus("No raw EPT LiDAR at this location — falling back to 1m USGS 3DEP DEM…");
+      }
+    } catch (eptErr) {
+      if (onStatus) {
+        onStatus(`EPT stream unavailable (${eptErr.message || eptErr}) — falling back to 1m DEM…`);
+      }
+      tilePayload = null;
+    }
+  }
+
+  if (!tilePayload) {
+    tilePayload = await fetchUsgs3depTile({
+      lat,
+      lon,
+      boxFeet: clampedSpan,
+      tileId: nextTileId++,
+      isMobile: isMobileUi,
+      onStatus: (s) => {
+        if (onStatus) onStatus(s);
+      },
+    });
+  }
+
+  applyStreamedTileToScene(tilePayload, { lat, lon, mode, hsMode, az, alt, label });
+  return tilePayload;
+}
+
 btnUsgsLoad.addEventListener("click", async () => {
   const boxFeet = parseInt(selUsgsBox.value, 10) || 3000;
+  const source = selUsgsSource ? selUsgsSource.value : "ept_ultra";
   btnUsgsLoad.disabled = true;
-  usgsStatusMsg.textContent = "Connecting to USGS 3DEP…";
+  usgsStatusMsg.textContent =
+    source === "dem_1m" ? "Connecting to USGS 3DEP 1m DEM…" : "Discovering USGS 3DEP raw LiDAR (EPT)…";
   try {
-    const tilePayload = await fetchUsgs3depTile({
+    const tilePayload = await streamUsgsAt({
       lat: usgsMap.lat,
       lon: usgsMap.lon,
       boxFeet,
-      tileId: nextTileId++,
+      source,
       onStatus: (s) => { usgsStatusMsg.textContent = s; },
     });
-
-    // Replace existing scene cleanly so coordinates, GPS projector, and bounds match USGS tile
-    renderer.clearAllTiles();
-    renderer.waypoints = [];
-    refreshWaypointList();
-    clearMeasurements();
-
-    worldOrigin = tilePayload.origin;
-    sceneUnits = "ft";
-    crsProjector = createMercatorLocalProjector(
-      tilePayload.mercatorCenter.mx,
-      tilePayload.mercatorCenter.my,
-      tilePayload.mercatorCenter.lat,
-      "ft"
-    );
-    crsLabel.textContent = tilePayload.header.crsName;
-    crsLabel.title = tilePayload.header.crsName;
-
-    // Ensure Solid TIN mode is active so USGS DEM renders immediately in 3D
-    if (renderer.settings.surfaceMode === "points") {
-      renderer.settings.surfaceMode = "mesh";
-      selSurface.value = "mesh";
-    }
-
-    renderer.addTile(tilePayload);
-    demDirty = true;
-    hasFitted2d = false;
-    emptyState.classList.add("hidden");
-    refreshTileList();
-    updateLegend();
-
-    camera.fitBounds(renderer.getSceneBounds(), "iso", renderer.settings.zScale);
-    if (viewMode === "2d") {
-      syncDemMosaic(true);
-    }
-
     closeUsgsModal();
-    showToast(`Streamed ${boxFeet.toLocaleString()} ft USGS 3DEP tile in ${(tilePayload.stats.elapsedMs / 1000).toFixed(1)}s`);
+    if (tilePayload.stats && tilePayload.stats.fromUsgsEpt) {
+      showToast(
+        `Streamed ${formatPts(tilePayload.stats.groundCount)} bare-earth EPT pts (${tilePayload.stats.eptQl}, ~${(tilePayload.stats.estSpacingFt || 1.5).toFixed(1)} ft) in ${(tilePayload.stats.elapsedMs / 1000).toFixed(1)}s`,
+        3600
+      );
+    } else {
+      showToast(`Streamed ${boxFeet.toLocaleString()} ft USGS 3DEP 1m tile in ${(tilePayload.stats.elapsedMs / 1000).toFixed(1)}s`);
+    }
   } catch (err) {
     usgsStatusMsg.textContent = err.message || String(err);
   } finally {
@@ -458,9 +1104,9 @@ sidebarDemRes.addEventListener("change", () => {
 
 // ---- Queue & Worker Management ----
 function enqueueSources(sources) {
-  const valid = sources.filter((s) => /\.las$/i.test(s.name));
+  const valid = sources.filter((s) => /\.(las|laz)$/i.test(s.name));
   if (valid.length === 0) {
-    alert("Please drop or select uncompressed .las LiDAR files.");
+    alert("Please drop or select .las or .laz LiDAR files (or .geojson waypoints).");
     return;
   }
   // If switching from a streamed USGS tile back to local .las files, reset scene cleanly
@@ -489,16 +1135,13 @@ async function processNextInQueue() {
   const demResMode = sidebarDemRes.value;
   const cacheKey = makeDemCacheKey(src.name, src.size, demResMode);
 
-  progressBox.classList.remove("hidden");
-  progressName.textContent = src.name;
-  progressPct.textContent = "0%";
-  progressFill.style.width = "0%";
-  progressStatus.textContent = "Checking TIN cache…";
+  setProgressVisibility(true);
+  updateProgressUI({ name: src.name, pct: 0, status: "Checking TIN cache…" });
 
   pendingCacheEntry = await getCachedDem(cacheKey);
   const skipDemBuild = Boolean(pendingCacheEntry && pendingCacheEntry.buffer);
   activeJobMeta = { cacheKey, name: src.name, size: src.size, demResMode, fromCache: skipDemBuild };
-  progressStatus.textContent = skipDemBuild ? "TIN cache hit! Streaming LAS…" : "Reading LAS header…";
+  updateProgressUI({ status: skipDemBuild ? "TIN cache hit! Streaming LAS…" : "Reading LAS header…" });
 
   worker.postMessage({
     type: "loadTile",
@@ -508,22 +1151,42 @@ async function processNextInQueue() {
     importMode: sidebarImportMode.value,
     demResMode,
     skipDemBuild,
+    isMobile: isMobileUi,
   });
 }
 
 worker.onmessage = (e) => {
   const msg = e.data;
+  if (pendingEptJob && msg.id === pendingEptJob.id) {
+    if (msg.type === "progress") {
+      const pct = Math.round(msg.fraction * 100);
+      updateProgressUI({ pct, status: msg.status || "" });
+      if (pendingEptJob.onStatus) pendingEptJob.onStatus(msg.status || "");
+      return;
+    }
+    if (msg.type === "error") {
+      const job = pendingEptJob;
+      pendingEptJob = null;
+      job.reject(new Error(msg.error || "EPT stream failed"));
+      return;
+    }
+    if (msg.type === "tileReady") {
+      const job = pendingEptJob;
+      pendingEptJob = null;
+      job.resolve(msg);
+      return;
+    }
+  }
+
   if (msg.type === "progress") {
     const pct = Math.round(msg.fraction * 100);
-    progressPct.textContent = `${pct}%`;
-    progressFill.style.width = `${pct}%`;
-    progressStatus.textContent = msg.status || "";
+    updateProgressUI({ pct, status: msg.status || "" });
     return;
   }
 
   if (msg.type === "error") {
     isProcessingQueue = false;
-    progressBox.classList.add("hidden");
+    setProgressVisibility(false);
     alert(`Failed to load tile: ${msg.error}`);
     processNextInQueue();
     return;
@@ -602,14 +1265,24 @@ worker.onmessage = (e) => {
 
     if (wasEmpty) {
       camera.fitBounds(renderer.getSceneBounds(), "iso", renderer.settings.zScale);
+      if (isMobileUi && viewMode !== "2d") {
+        setViewMode("2d", false);
+      }
     }
     if (viewMode === "2d") {
       syncDemMosaic(wasEmpty);
     }
+    if (isMobileUi) {
+      setMobileSheetOpen(false);
+    }
+    syncAdaptiveChrome();
+    if (pendingGeoJsonFeatures) {
+      applyGeoJsonFeaturesToScene(pendingGeoJsonFeatures);
+    }
 
     isProcessingQueue = false;
     if (loadQueue.length === 0) {
-      progressBox.classList.add("hidden");
+      setProgressVisibility(false);
     } else {
       processNextInQueue();
     }
@@ -628,6 +1301,7 @@ function refreshTileList() {
     worldOrigin = null;
     crsProjector = null;
     crsLabel.textContent = "Drop .las tiles to begin";
+    syncAdaptiveChrome();
     return;
   }
 
@@ -636,11 +1310,13 @@ function refreshTileList() {
     const item = document.createElement("div");
     item.className = "tile-item";
 
-    const autoTag = t.stats.fromUsgs
-      ? `<span class="tile-pill">🌎 USGS 3DEP 1m</span>`
-      : t.stats.autoClassified
-        ? `<span class="tile-pill">Auto-filtered</span>`
-        : `<span class="tile-pill">Bare Earth: ${formatPts(t.stats.groundCount)}</span>`;
+    const autoTag = t.stats.fromUsgsEpt
+      ? `<span class="tile-pill">⚡ EPT ${escapeHtml(t.stats.eptQl || "LiDAR")} (${formatPts(t.stats.groundCount)} pts)</span>`
+      : t.stats.fromUsgs
+        ? `<span class="tile-pill">🌎 USGS 3DEP 1m</span>`
+        : t.stats.autoClassified
+          ? `<span class="tile-pill">Auto-filtered</span>`
+          : `<span class="tile-pill">Bare Earth: ${formatPts(t.stats.groundCount)}</span>`;
     const cacheTag = t.stats.fromCache ? `<span class="tile-pill">⚡ Cached TIN</span>` : "";
     const noiseTag =
       t.stats.noiseCount > 0 ? `<span>-${t.stats.noiseCount} noise</span>` : "";
@@ -678,6 +1354,7 @@ function refreshTileList() {
         setViewMode("3d");
       }
       camera.fitBounds(t.header.localBounds, "iso", renderer.settings.zScale);
+      if (isMobileUi) setMobileSheetOpen(false);
     });
 
     item.querySelector(".del").addEventListener("click", () => {
@@ -723,7 +1400,7 @@ function updateLegend() {
     legendMax.textContent = Math.round(renderer.settings.intMax);
     legendUnit.textContent = "Intensity";
   } else {
-    if (mode === 0 || mode === 5) legendBar.classList.add("ramp-fugro");
+    if (mode === 0 || mode === 5) legendBar.classList.add("ramp-earth");
     else if (mode === 1) legendBar.classList.add("ramp-silver");
     else if (mode === 2) legendBar.classList.add("ramp-relief");
     else if (mode === 3) legendBar.classList.add("ramp-cividis");
@@ -771,12 +1448,152 @@ fileInput.addEventListener("change", () => {
   }
 });
 
+function estimateLocalZAt(lx, ly) {
+  if (hillshade.hasMosaic() && hillshade.mosaicData) {
+    const col = Math.round((lx - hillshade.minX) / hillshade.cellSize);
+    const row = Math.round((hillshade.maxY - ly) / hillshade.cellSize);
+    if (col >= 0 && col < hillshade.mosaicW && row >= 0 && row < hillshade.mosaicH) {
+      const z = hillshade.mosaicData[row * hillshade.mosaicW + col];
+      if (Number.isFinite(z) && z > -9e5) return z;
+    }
+  }
+  for (const t of renderer.tiles) {
+    if (!t.dem || !t.dem.data) continue;
+    const d = t.dem;
+    if (lx >= d.bounds.minX && lx <= d.bounds.maxX && ly >= d.bounds.minY && ly <= d.bounds.maxY) {
+      const col = Math.round((lx - d.bounds.minX) / d.cellSizeX);
+      const row = Math.round((d.bounds.maxY - ly) / d.cellSizeY);
+      if (col >= 0 && col < d.width && row >= 0 && row < d.height) {
+        const z = d.data[row * d.width + col];
+        if (Number.isFinite(z) && z > -9e5) return z;
+      }
+    }
+  }
+  const b = renderer.getSceneBounds();
+  return b ? (b.minZ + b.maxZ) * 0.5 : 0;
+}
+
+function extractGeoJsonLatLon(geom) {
+  if (!geom || !geom.type) return null;
+  if (geom.type === "Point" && Array.isArray(geom.coordinates) && geom.coordinates.length >= 2) {
+    return { lon: Number(geom.coordinates[0]), lat: Number(geom.coordinates[1]) };
+  }
+  const pts = [];
+  const collect = (arr) => {
+    if (!Array.isArray(arr)) return;
+    if (typeof arr[0] === "number" && typeof arr[1] === "number") {
+      pts.push(arr);
+    } else {
+      for (const item of arr) collect(item);
+    }
+  };
+  collect(geom.coordinates);
+  if (pts.length === 0) return null;
+  let sumLon = 0;
+  let sumLat = 0;
+  for (const p of pts) {
+    sumLon += Number(p[0]);
+    sumLat += Number(p[1]);
+  }
+  return { lon: sumLon / pts.length, lat: sumLat / pts.length };
+}
+
+function applyGeoJsonFeaturesToScene(features) {
+  if (!worldOrigin || !crsProjector || typeof crsProjector.fromLatLon !== "function") {
+    return 0;
+  }
+  const b = renderer.getSceneBounds();
+  if (!b) return 0;
+  const padX = Math.max(500, (b.maxX - b.minX) * 0.35);
+  const padY = Math.max(500, (b.maxY - b.minY) * 0.35);
+  const hintX = worldOrigin.x + (b.minX + b.maxX) * 0.5;
+  const hintY = worldOrigin.y + (b.minY + b.maxY) * 0.5;
+
+  let added = 0;
+  for (const feat of features) {
+    const pt = extractGeoJsonLatLon(feat && feat.geometry);
+    if (!pt || !Number.isFinite(pt.lat) || !Number.isFinite(pt.lon)) continue;
+    const proj = crsProjector.fromLatLon(pt.lat, pt.lon, hintX, hintY);
+    if (!proj || !Number.isFinite(proj.x) || !Number.isFinite(proj.y)) continue;
+    const lx = proj.x - worldOrigin.x;
+    const ly = proj.y - worldOrigin.y;
+    if (lx < b.minX - padX || lx > b.maxX + padX || ly < b.minY - padY || ly > b.maxY + padY) {
+      continue;
+    }
+    const props = (feat && feat.properties) || {};
+    const name = props.name || props.oai_id || props.title || `Feature ${renderer.waypoints.length + 1}`;
+    const already = renderer.waypoints.some(
+      (w) => w.name === name && Math.hypot(w.lx - lx, w.ly - ly) < 2
+    );
+    if (already) continue;
+    const localZ = estimateLocalZAt(lx, ly);
+    renderer.waypoints.push({
+      id: nextWpId++,
+      name: String(name).slice(0, 120),
+      lx,
+      ly,
+      localZ,
+      x: proj.x,
+      y: proj.y,
+      z: worldOrigin.z + localZ,
+      lat: pt.lat,
+      lon: pt.lon,
+    });
+    added++;
+  }
+  if (added > 0) {
+    refreshWaypointList();
+    showToast(`Plotted ${added} local GeoJSON feature${added === 1 ? "" : "s"} in scene`, 2600);
+  }
+  return added;
+}
+
+async function handleGeoJsonFile(file) {
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const features =
+      parsed && parsed.type === "FeatureCollection" && Array.isArray(parsed.features)
+        ? parsed.features
+        : parsed && parsed.type === "Feature"
+          ? [parsed]
+          : [];
+    if (features.length === 0) {
+      showToast("GeoJSON contained no valid features", 2500);
+      return;
+    }
+    pendingGeoJsonFeatures = features;
+    if (renderer.tiles.length > 0 && crsProjector) {
+      const added = applyGeoJsonFeaturesToScene(features);
+      if (added === 0) {
+        showToast(`Loaded ${features.length} GeoJSON features (none inside current tile bounds)`, 3000);
+      }
+    } else {
+      showToast(`Queued ${features.length} GeoJSON features — drop a .las tile or stream USGS to plot`, 3000);
+    }
+  } catch (err) {
+    alert(`Failed to parse GeoJSON: ${err.message || err}`);
+  }
+}
+
 function handleFileList(fileList) {
   const sources = [];
+  const geoFiles = [];
   for (const f of fileList) {
-    sources.push({ name: f.name, size: f.size, file: f });
+    if (/\.(geojson|json)$/i.test(f.name)) {
+      geoFiles.push(f);
+    } else {
+      sources.push({ name: f.name, size: f.size, file: f });
+    }
   }
-  enqueueSources(sources);
+  for (const gf of geoFiles) {
+    handleGeoJsonFile(gf);
+  }
+  if (sources.length > 0) {
+    closeUsgsModal();
+    if (isMobileUi) setMobileSheetOpen(false);
+    enqueueSources(sources);
+  }
 }
 
 // Whole-window drag & drop support
@@ -849,6 +1666,10 @@ fetchLocalFiles();
 
 // ---- Control Bindings ----
 sidebarCloseBtn.addEventListener("click", () => {
+  if (isMobileUi) {
+    setMobileSheetOpen(false);
+    return;
+  }
   sidebar.classList.add("hidden");
   sidebarOpenBtn.classList.remove("hidden");
   if (!profilePanel.classList.contains("hidden")) profileChart.draw();
@@ -858,6 +1679,158 @@ sidebarOpenBtn.addEventListener("click", () => {
   sidebarOpenBtn.classList.add("hidden");
   if (!profilePanel.classList.contains("hidden")) profileChart.draw();
 });
+if (sheetBackdrop) {
+  sheetBackdrop.addEventListener("click", () => setMobileSheetOpen(false));
+}
+if (sheetGrabBar) {
+  sheetGrabBar.addEventListener("click", () => setMobileSheetOpen(false));
+}
+function switchUiModeManual(nextMode) {
+  try {
+    localStorage.setItem(UI_MODE_STORAGE_KEY, nextMode);
+  } catch {
+    // Ignore storage errors
+  }
+  applyUiMode(nextMode);
+  showToast(`Switched to ${nextMode === "mobile" ? "Mobile" : "Desktop"} UI`);
+}
+
+if (btnUiModeToggle) {
+  btnUiModeToggle.addEventListener("click", () => {
+    switchUiModeManual(isMobileUi ? "desktop" : "mobile");
+  });
+}
+if (btnUsgsDesktopMode) {
+  btnUsgsDesktopMode.addEventListener("click", () => {
+    switchUiModeManual("desktop");
+    if (renderer.tiles.length === 0) closeUsgsModal();
+  });
+}
+if (btnHeroDesktopMode) {
+  btnHeroDesktopMode.addEventListener("click", () => switchUiModeManual("desktop"));
+}
+
+// Top-right Close Scene & Share Spot (Desktop + Mobile)
+if (btnCloseScene) btnCloseScene.addEventListener("click", () => closeScene());
+if (btnShareSpot) btnShareSpot.addEventListener("click", shareCurrentSpot);
+if (mBtnClose) mBtnClose.addEventListener("click", () => closeScene());
+if (mBtnShare) mBtnShare.addEventListener("click", shareCurrentSpot);
+
+// Mobile Top Bar & Bottom Thumb Toolbar bindings
+if (mTab2d) mTab2d.addEventListener("click", () => setViewMode("2d"));
+if (mTab3d) mTab3d.addEventListener("click", () => setViewMode("3d", true));
+if (mBtnMap) {
+  mBtnMap.addEventListener("click", () => {
+    setMobileSheetOpen(false);
+    openUsgsModal();
+  });
+}
+if (mBtnQuick) {
+  mBtnQuick.addEventListener("click", () => {
+    if (viewMode === "2d") {
+      blinkHillshadeStyle();
+    } else {
+      camera.fitBounds(renderer.getSceneBounds(), "iso", renderer.settings.zScale);
+      showToast("View reset");
+    }
+  });
+}
+if (mBtnMeasure) {
+  mBtnMeasure.addEventListener("click", () => {
+    setMobileSheetOpen(false);
+    setMeasureMode(!measureMode);
+  });
+}
+if (mBtnPin) {
+  mBtnPin.addEventListener("click", () => {
+    setMobileSheetOpen(false);
+    setPinMode(!pinMode);
+  });
+}
+if (mBtnControls) {
+  mBtnControls.addEventListener("click", () => setMobileSheetOpen(!mobileSheetOpen));
+}
+if (mToolBannerDone) {
+  mToolBannerDone.addEventListener("click", () => {
+    setMeasureMode(false);
+    setPinMode(false);
+  });
+}
+
+// Mobile 3D Fly Virtual Thumb Pad & Altitude Buttons
+let flyStickPointerId = null;
+let flyStickFwd = 0;
+let flyStickRight = 0;
+let flyAltDir = 0;
+
+function syncVirtualFlight() {
+  camera.setVirtualMove(flyStickFwd, flyStickRight, flyAltDir);
+}
+
+if (flyStickBase && flyStickKnob) {
+  const maxR = 32;
+  const updateStick = (clientX, clientY) => {
+    const rect = flyStickBase.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    flyStickKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    flyStickRight = dx / maxR;
+    flyStickFwd = -dy / maxR;
+    syncVirtualFlight();
+  };
+  const resetStick = () => {
+    flyStickPointerId = null;
+    flyStickFwd = 0;
+    flyStickRight = 0;
+    flyStickKnob.style.transform = "translate(0px, 0px)";
+    syncVirtualFlight();
+  };
+  flyStickBase.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    flyStickPointerId = e.pointerId;
+    flyStickBase.setPointerCapture(e.pointerId);
+    updateStick(e.clientX, e.clientY);
+  });
+  flyStickBase.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== flyStickPointerId) return;
+    e.preventDefault();
+    updateStick(e.clientX, e.clientY);
+  });
+  flyStickBase.addEventListener("pointerup", (e) => {
+    if (e.pointerId === flyStickPointerId) resetStick();
+  });
+  flyStickBase.addEventListener("pointercancel", (e) => {
+    if (e.pointerId === flyStickPointerId) resetStick();
+  });
+}
+
+const bindHoldAlt = (btn, dir) => {
+  if (!btn) return;
+  const start = (e) => {
+    e.preventDefault();
+    flyAltDir = dir;
+    syncVirtualFlight();
+  };
+  const stop = () => {
+    if (flyAltDir === dir) {
+      flyAltDir = 0;
+      syncVirtualFlight();
+    }
+  };
+  btn.addEventListener("pointerdown", start);
+  btn.addEventListener("pointerup", stop);
+  btn.addEventListener("pointercancel", stop);
+  btn.addEventListener("pointerleave", stop);
+};
+bindHoldAlt(btnFlyUp, 1);
+bindHoldAlt(btnFlyDown, -1);
 
 chkGround.addEventListener("change", () => {
   renderer.settings.showGround = chkGround.checked;
@@ -940,26 +1913,25 @@ rngSpeed.addEventListener("input", () => {
   valSpeed.textContent = String(v);
 });
 
-btnViewIso.addEventListener("click", () =>
-  camera.fitBounds(renderer.getSceneBounds(), "iso", renderer.settings.zScale)
-);
-btnViewTop.addEventListener("click", () =>
-  camera.fitBounds(renderer.getSceneBounds(), "top", renderer.settings.zScale)
-);
-btnViewLow.addEventListener("click", () =>
-  camera.fitBounds(renderer.getSceneBounds(), "low", renderer.settings.zScale)
-);
-btnViewFit.addEventListener("click", () =>
-  camera.fitBounds(renderer.getSceneBounds(), "iso", renderer.settings.zScale)
-);
+btnViewIso.addEventListener("click", () => {
+  camera.fitBounds(renderer.getSceneBounds(), "iso", renderer.settings.zScale);
+  if (isMobileUi) setMobileSheetOpen(false);
+});
+btnViewTop.addEventListener("click", () => {
+  camera.fitBounds(renderer.getSceneBounds(), "top", renderer.settings.zScale);
+  if (isMobileUi) setMobileSheetOpen(false);
+});
+btnViewLow.addEventListener("click", () => {
+  camera.fitBounds(renderer.getSceneBounds(), "low", renderer.settings.zScale);
+  if (isMobileUi) setMobileSheetOpen(false);
+});
+btnViewFit.addEventListener("click", () => {
+  camera.fitBounds(renderer.getSceneBounds(), "iso", renderer.settings.zScale);
+  if (isMobileUi) setMobileSheetOpen(false);
+});
 
 btnClearTiles.addEventListener("click", () => {
-  renderer.clearAllTiles();
-  demDirty = true;
-  hasFitted2d = false;
-  syncDemMosaic(false);
-  refreshTileList();
-  updateMeasureUI();
+  closeScene({ reopenMobilePicker: false });
 });
 
 // ---- 2D Hillshade / Slope Studio Controls & Pan/Zoom ----
@@ -989,7 +1961,10 @@ function blinkHillshadeStyle() {
 }
 
 btnBlink2d.addEventListener("click", blinkHillshadeStyle);
-btnFlyHere.addEventListener("click", () => setViewMode("3d", true));
+btnFlyHere.addEventListener("click", () => {
+  setViewMode("3d", true);
+  if (isMobileUi) setMobileSheetOpen(false);
+});
 
 function updateSunDialVisual() {
   const az = hillshade.settings.azimuthDeg;
@@ -1181,6 +2156,9 @@ canvas.addEventListener(
   "touchstart",
   (e) => {
     if (viewMode !== "2d") return;
+    if (touches2d.size === 0) {
+      pan2dMoved = 0;
+    }
     for (const t of e.changedTouches) {
       touches2d.set(t.identifier, { x: t.clientX, y: t.clientY });
     }
@@ -1201,7 +2179,10 @@ canvas.addEventListener(
       const t = e.changedTouches[0];
       const prev = touches2d.get(t.identifier);
       if (prev) {
-        hillshade.panByCssPixels(t.clientX - prev.x, t.clientY - prev.y);
+        const dx = t.clientX - prev.x;
+        const dy = t.clientY - prev.y;
+        pan2dMoved += Math.hypot(dx, dy);
+        hillshade.panByCssPixels(dx, dy);
         prev.x = t.clientX;
         prev.y = t.clientY;
       }
@@ -1209,6 +2190,7 @@ canvas.addEventListener(
       for (const t of e.changedTouches) {
         const prev = touches2d.get(t.identifier);
         if (prev) {
+          pan2dMoved += Math.hypot(t.clientX - prev.x, t.clientY - prev.y);
           prev.x = t.clientX;
           prev.y = t.clientY;
         }
@@ -1284,6 +2266,7 @@ function refreshWaypointList() {
   const wps = renderer.waypoints;
   wpCountEl.textContent = String(wps.length);
   const hasGps = wps.some((w) => w.lat !== null && w.lon !== null);
+  if (btnExportGeojson) btnExportGeojson.classList.toggle("hidden", !hasGps);
   btnExportGpx.classList.toggle("hidden", !hasGps);
   btnExportKml.classList.toggle("hidden", !hasGps);
   btnClearWps.classList.toggle("hidden", wps.length === 0);
@@ -1307,6 +2290,7 @@ function refreshWaypointList() {
       <div class="tile-item-top">
         <span class="tile-name" title="Click to rename">${safeWpName}</span>
         <div class="tile-actions">
+          ${IS_LOCAL_HOST && wp.lat !== null ? `<button class="tile-act-btn atlas" title="Send pin + current LiDAR render to Local Atlas">📌</button>` : ""}
           ${wp.lat !== null ? `<button class="tile-act-btn copy" title="Copy GPS Lat, Lon">📋</button>` : ""}
           ${wp.lat !== null ? `<button class="tile-act-btn gmap" title="Open in Google Maps">🌐</button>` : ""}
           <button class="tile-act-btn jump" title="Jump to pin">⌖</button>
@@ -1327,6 +2311,19 @@ function refreshWaypointList() {
       }
     });
 
+    const atlasBtn = item.querySelector(".atlas");
+    if (atlasBtn) {
+      atlasBtn.addEventListener("click", () => {
+        sendPointToLocalAtlas({
+          lat: wp.lat,
+          lon: wp.lon,
+          elev: wp.z,
+          name: wp.name,
+          captureSnapshot: true,
+        });
+      });
+    }
+
     const copyBtn = item.querySelector(".copy");
     if (copyBtn) copyBtn.addEventListener("click", () => copyGpsText(wp.lat, wp.lon));
 
@@ -1343,6 +2340,7 @@ function refreshWaypointList() {
       } else {
         camera.flyToPoint(wp.lx, wp.ly, wp.localZ, 240, renderer.settings.zScale);
       }
+      if (isMobileUi) setMobileSheetOpen(false);
     });
 
     item.querySelector(".del").addEventListener("click", () => {
@@ -1353,6 +2351,13 @@ function refreshWaypointList() {
 
     wpListEl.appendChild(item);
   }
+}
+
+if (btnExportGeojson) {
+  btnExportGeojson.addEventListener("click", () => {
+    downloadTextFile("lidar_waypoints.geojson", buildGeoJson(renderer.waypoints, sceneUnits), "application/geo+json");
+    showToast(`Exported ${renderer.waypoints.length} waypoints to GeoJSON`);
+  });
 }
 
 btnExportGpx.addEventListener("click", () => {
@@ -1372,24 +2377,180 @@ btnClearWps.addEventListener("click", () => {
 
 function setMeasureMode(on) {
   measureMode = on;
-  if (on) setPinMode(false);
+  if (on) {
+    setPinMode(false);
+    setAtlasPickMode(false);
+  }
   btnMeasure.classList.toggle("active", on);
   btnMeasure2d.classList.toggle("active", on);
-  canvas.classList.toggle("measure-cursor", measureMode || pinMode);
+  canvas.classList.toggle("measure-cursor", measureMode || pinMode || atlasPickMode);
   if (!on) previewPoint2d = null;
+  syncAdaptiveChrome();
 }
 
 function setPinMode(on) {
   pinMode = on;
-  if (on && measureMode) {
-    measureMode = false;
-    btnMeasure.classList.remove("active");
-    btnMeasure2d.classList.remove("active");
-    previewPoint2d = null;
+  if (on) {
+    if (measureMode) {
+      measureMode = false;
+      btnMeasure.classList.remove("active");
+      btnMeasure2d.classList.remove("active");
+      previewPoint2d = null;
+    }
+    setAtlasPickMode(false);
   }
   btnPin3d.classList.toggle("pin-active", on);
   btnPin2d.classList.toggle("pin-active", on);
-  canvas.classList.toggle("measure-cursor", measureMode || pinMode);
+  canvas.classList.toggle("measure-cursor", measureMode || pinMode || atlasPickMode);
+  syncAdaptiveChrome();
+}
+
+function setAtlasPickMode(on) {
+  if (!IS_LOCAL_HOST) return;
+  atlasPickMode = on;
+  if (on) {
+    if (measureMode) {
+      measureMode = false;
+      btnMeasure.classList.remove("active");
+      btnMeasure2d.classList.remove("active");
+      previewPoint2d = null;
+    }
+    if (pinMode) {
+      pinMode = false;
+      btnPin3d.classList.remove("pin-active");
+      btnPin2d.classList.remove("pin-active");
+    }
+  }
+  if (btnAtlasPick3d) btnAtlasPick3d.classList.toggle("pin-active", on);
+  if (btnAtlasPick2d) btnAtlasPick2d.classList.toggle("pin-active", on);
+  canvas.classList.toggle("measure-cursor", measureMode || pinMode || atlasPickMode);
+  if (on) {
+    showToast("Click any earthwork on the LiDAR map to capture GPS + render into your Local Atlas", 2800);
+  }
+}
+
+function captureCurrentLiDARSnapshot(clientX = null, clientY = null) {
+  try {
+    // Synchronously render one fresh frame right before reading pixels from WebGL2 canvas
+    if (viewMode === "2d") {
+      hillshade.render(worldOrigin ? worldOrigin.z : 0);
+    } else {
+      renderer.render(camera);
+    }
+    const srcW = canvas.width;
+    const srcH = canvas.height;
+    if (!srcW || !srcH) return null;
+
+    const outCanvas = document.createElement("canvas");
+    const ctx = outCanvas.getContext("2d");
+
+    if (viewMode === "2d" && Number.isFinite(clientX) && Number.isFinite(clientY)) {
+      // Crop a crisp square centered right on the clicked earthwork!
+      const rect = canvas.getBoundingClientRect();
+      const dprX = srcW / Math.max(1, rect.width);
+      const dprY = srcH / Math.max(1, rect.height);
+      const cx = (clientX - rect.left) * dprX;
+      const cy = (clientY - rect.top) * dprY;
+      const cropSize = Math.min(srcW, srcH, Math.round(Math.min(srcW, srcH) * 0.65));
+      const sx = Math.max(0, Math.min(srcW - cropSize, Math.round(cx - cropSize * 0.5)));
+      const sy = Math.max(0, Math.min(srcH - cropSize, Math.round(cy - cropSize * 0.5)));
+      const outSize = Math.min(768, cropSize);
+      outCanvas.width = outSize;
+      outCanvas.height = outSize;
+      ctx.drawImage(canvas, sx, sy, cropSize, cropSize, 0, 0, outSize, outSize);
+      // Draw subtle crosshair ring on the clicked spot
+      const px = ((cx - sx) / cropSize) * outSize;
+      const py = ((cy - sy) / cropSize) * outSize;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px, py, 14, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      const maxDim = 900;
+      const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+      outCanvas.width = Math.max(1, Math.round(srcW * scale));
+      outCanvas.height = Math.max(1, Math.round(srcH * scale));
+      ctx.drawImage(canvas, 0, 0, outCanvas.width, outCanvas.height);
+    }
+
+    return outCanvas.toDataURL("image/png");
+  } catch {
+    return null;
+  }
+}
+
+function sendPointToLocalAtlas({ lat, lon, elev = null, name = "", captureSnapshot = true, clientX = null, clientY = null }) {
+  if (!IS_LOCAL_HOST) return;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    showToast("No WGS84 GPS projection available for this tile", 2800);
+    return;
+  }
+
+  const hsKey = HS_ID_TO_NAME[hillshade.settings.mode] || "lrm";
+  const renderKind = viewMode === "2d" ? (hsKey === "multidir" || hsKey === "blend" || hsKey === "elev" ? "hillshade" : hsKey) : "3d_tin";
+  const snapshotDataUrl = captureSnapshot ? captureCurrentLiDARSnapshot(clientX, clientY) : null;
+
+  const payload = {
+    type: "atlasAddPoint",
+    id: `lidar_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: Date.now(),
+    lat: Number(lat.toFixed(6)),
+    lon: Number(lon.toFixed(6)),
+    elev: Number.isFinite(elev) ? Number(elev.toFixed(1)) : null,
+    units: sceneUnits,
+    name: name || "",
+    viewMode,
+    hsMode: hsKey,
+    renderKind,
+    sunAz: Math.round(viewMode === "2d" ? hillshade.settings.azimuthDeg : renderer.settings.sunAzDeg),
+    sunAlt: Math.round(viewMode === "2d" ? hillshade.settings.altitudeDeg : renderer.settings.sunAltDeg),
+    snapshotDataUrl,
+  };
+
+  // Queue in localStorage (safe fallback if Atlas tab isn't open yet; stripped of oversized data if quota hit)
+  try {
+    const queue = JSON.parse(localStorage.getItem(ATLAS_QUEUE_KEY) || "[]");
+    queue.push(payload);
+    localStorage.setItem(ATLAS_QUEUE_KEY, JSON.stringify(queue.slice(-10)));
+  } catch {
+    try {
+      const slim = { ...payload, snapshotDataUrl: null };
+      const queue = JSON.parse(localStorage.getItem(ATLAS_QUEUE_KEY) || "[]");
+      queue.push(slim);
+      localStorage.setItem(ATLAS_QUEUE_KEY, JSON.stringify(queue.slice(-10)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  // Also broadcast immediately to any already-open local Atlas tab
+  if (ATLAS_BRIDGE_CHANNEL) {
+    ATLAS_BRIDGE_CHANNEL.postMessage(payload);
+  }
+
+  showToast(
+    `📌 Sent (${lat.toFixed(5)}, ${lon.toFixed(5)})${snapshotDataUrl ? " + LiDAR render" : ""} to Local Atlas! Switch to your Atlas tab to save.`,
+    3600
+  );
+}
+
+// Show local-only Atlas bridge buttons strictly on localhost / 127.0.0.1 (hidden on public GitHub Pages)
+if (IS_LOCAL_HOST) {
+  if (rowAtlas3d) rowAtlas3d.classList.remove("hidden");
+  if (rowAtlas2d) rowAtlas2d.classList.remove("hidden");
+  if (btnUsgsSendAtlas) btnUsgsSendAtlas.classList.remove("hidden");
+  if (btnAtlasPick3d) btnAtlasPick3d.addEventListener("click", () => setAtlasPickMode(!atlasPickMode));
+  if (btnAtlasPick2d) btnAtlasPick2d.addEventListener("click", () => setAtlasPickMode(!atlasPickMode));
+  if (btnUsgsSendAtlas) {
+    btnUsgsSendAtlas.addEventListener("click", () => {
+      sendPointToLocalAtlas({
+        lat: usgsMap.lat,
+        lon: usgsMap.lon,
+        captureSnapshot: false,
+      });
+    });
+  }
 }
 
 btnPin3d.addEventListener("click", () => setPinMode(!pinMode));
@@ -1425,6 +2586,12 @@ btnProfileCsv.addEventListener("click", () => {
 });
 
 window.addEventListener("resize", () => {
+  if (!getSavedUiModeOverride()) {
+    const autoMode = detectAutoMobile() ? "mobile" : "desktop";
+    if ((autoMode === "mobile") !== isMobileUi) {
+      applyUiMode(autoMode);
+    }
+  }
   if (!profilePanel.classList.contains("hidden")) {
     profileChart.draw();
   }
@@ -1437,6 +2604,7 @@ function updateMeasureUI() {
   const pts = renderer.measurePoints;
   btnClearMeasure.classList.toggle("hidden", pts.length === 0);
   btnClearMeasure2d.classList.toggle("hidden", pts.length === 0);
+  syncAdaptiveChrome();
 
   if (pts.length === 0 || !worldOrigin) {
     measureBox.classList.add("hidden");
@@ -1456,6 +2624,7 @@ function updateMeasureUI() {
       <div style="color:#6ee7b7;margin-top:3px;">GPS: ${latS}, ${lonS}</div>
       <div class="gps-actions">
         <button class="gps-btn" data-copy-gps="${latS},${lonS}">📋 Copy GPS</button>
+        ${IS_LOCAL_HOST ? `<button class="gps-btn" data-send-atlas="${latS},${lonS}">📌 Add to Atlas</button>` : ""}
         <a class="gps-btn" href="https://www.google.com/maps?q=${latS},${lonS}" target="_blank" rel="noopener">🌐 Google Maps</a>
       </div>
     `;
@@ -1516,18 +2685,44 @@ function updateMeasureUI() {
       copyGpsText(la, lo);
     });
   }
+  const atlasSendBtn = measureBox.querySelector("[data-send-atlas]");
+  if (atlasSendBtn) {
+    atlasSendBtn.addEventListener("click", () => {
+      const [la, lo] = atlasSendBtn.getAttribute("data-send-atlas").split(",").map(Number);
+      sendPointToLocalAtlas({ lat: la, lon: lo, captureSnapshot: true });
+    });
+  }
 }
 
-// Click-to-inspect / Measure / Drop Waypoint Pin in BOTH 2D and 3D modes!
+// Click-to-inspect / Measure / Drop Waypoint Pin / Send to Local Atlas in BOTH 2D and 3D modes!
 canvas.addEventListener("click", (e) => {
+  const wantAtlas = IS_LOCAL_HOST && atlasPickMode;
   const wantPin = pinMode || e.altKey;
   const wantMeasure = measureMode || e.shiftKey;
-  if (!wantPin && !wantMeasure) return;
+  if (!wantAtlas && !wantPin && !wantMeasure) return;
 
   if (viewMode === "2d") {
     if (pan2dMoved > 5) return;
     const hit2d = hillshade.sampleAtClientPoint(e.clientX, e.clientY, worldOrigin);
     if (!hit2d) return;
+    if (wantAtlas) {
+      const gps = crsProjector ? crsProjector.toLatLon(hit2d.x, hit2d.y) : null;
+      addWaypointFromLocal(hit2d.lx, hit2d.ly, hit2d.localZ);
+      setAtlasPickMode(false);
+      if (gps) {
+        sendPointToLocalAtlas({
+          lat: gps.lat,
+          lon: gps.lon,
+          elev: hit2d.z,
+          captureSnapshot: true,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        });
+      } else {
+        showToast("This tile has no GPS CRS projection", 2800);
+      }
+      return;
+    }
     if (wantPin) {
       addWaypointFromLocal(hit2d.lx, hit2d.ly, hit2d.localZ);
       return;
@@ -1547,6 +2742,27 @@ canvas.addEventListener("click", (e) => {
   if (camera.dragMoved > 5) return;
   const hit = renderer.pickAt(e.clientX, e.clientY, camera);
   if (!hit) return;
+  if (wantAtlas) {
+    const wx = hit[0] + worldOrigin.x;
+    const wy = hit[1] + worldOrigin.y;
+    const wz = hit[2] + worldOrigin.z;
+    const gps = crsProjector ? crsProjector.toLatLon(wx, wy) : null;
+    addWaypointFromLocal(hit[0], hit[1], hit[2]);
+    setAtlasPickMode(false);
+    if (gps) {
+      sendPointToLocalAtlas({
+        lat: gps.lat,
+        lon: gps.lon,
+        elev: wz,
+        captureSnapshot: true,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+    } else {
+      showToast("This tile has no GPS CRS projection", 2800);
+    }
+    return;
+  }
   if (wantPin) {
     addWaypointFromLocal(hit[0], hit[1], hit[2]);
     return;
@@ -1587,6 +2803,7 @@ window.addEventListener("keydown", (e) => {
     }
     setMeasureMode(false);
     setPinMode(false);
+    setAtlasPickMode(false);
     clearMeasurements();
     return;
   }
@@ -1753,3 +2970,80 @@ window.addEventListener("appinstalled", () => {
   pwaBadge.textContent = "App Mode";
   pwaBadge.classList.remove("hidden");
 });
+
+// ---- Hash-Fragment Deep-Link Auto-Launch (#lat=…&lon=…&span=…&mode=3d|2d&hsMode=…&az=…&alt=…&label=…) ----
+// Uses URL hash fragments so coordinates remain strictly client-side and are never sent in HTTP requests.
+let lastHandledHash = "";
+async function handleHashDeepLink() {
+  const raw = (window.location.hash || "").replace(/^#/, "").trim();
+  if (!raw || raw === lastHandledHash) return;
+  const params = new URLSearchParams(raw);
+  const lat = parseFloat(params.get("lat"));
+  const lon = parseFloat(params.get("lon"));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    return;
+  }
+  lastHandledHash = raw;
+
+  const span = parseInt(params.get("span") || "2500", 10);
+  const defaultSource = isMobileUi
+    ? (span <= 4500 ? "ept_high" : "dem_1m")
+    : (span <= 4500 ? "ept_ultra" : span <= 6500 ? "ept_high" : "dem_1m");
+  const source = params.get("source") || defaultSource;
+  const modeParam = (params.get("mode") || (isMobileUi ? "2d" : "3d")).toLowerCase();
+  const mode = modeParam === "2d" ? "2d" : "3d";
+  const hsMode = params.get("hsMode") || params.get("shader") || null;
+  const az = params.has("az") ? parseFloat(params.get("az")) : null;
+  const alt = params.has("alt") ? parseFloat(params.get("alt")) : null;
+  const label = params.get("label") || "";
+
+  setProgressVisibility(true);
+  updateProgressUI({
+    name: label ? `Streaming: ${label}` : "Streaming USGS 3DEP LiDAR",
+    pct: 5,
+    status: "Discovering high-res USGS 3DEP EPT LiDAR…",
+  });
+  emptyState.classList.add("hidden");
+
+  try {
+    const tile = await streamUsgsAt({
+      lat,
+      lon,
+      boxFeet: span,
+      source,
+      mode,
+      hsMode,
+      az,
+      alt,
+      label,
+      onStatus: (s) => {
+        updateProgressUI({ status: s });
+      },
+    });
+    updateProgressUI({ pct: 100 });
+    const kind = tile.stats && tile.stats.fromUsgsEpt
+      ? `${tile.stats.eptQl || "EPT"} raw LiDAR (${formatPts(tile.stats.groundCount)} bare-earth pts)`
+      : `1m USGS 3DEP DEM`;
+    showToast(
+      `${label ? label + " · " : ""}Loaded ${kind} in ${(tile.stats.elapsedMs / 1000).toFixed(1)}s`,
+      3600
+    );
+  } catch (err) {
+    emptyState.classList.remove("hidden");
+    showToast(`USGS stream error: ${err.message || err}`, 4500);
+  } finally {
+    setProgressVisibility(false);
+  }
+}
+
+// Initialize adaptive Mobile/Desktop UI mode before startup launch
+const initialUiMode = getSavedUiModeOverride() || (detectAutoMobile() ? "mobile" : "desktop");
+applyUiMode(initialUiMode, { isInitial: true });
+
+window.addEventListener("hashchange", handleHashDeepLink);
+if (window.location.hash && window.location.hash.includes("lat=")) {
+  handleHashDeepLink();
+} else if (isMobileUi && renderer.tiles.length === 0) {
+  // Launch phones straight into the full-screen USGS 3DEP US Map picker
+  openUsgsModal();
+}

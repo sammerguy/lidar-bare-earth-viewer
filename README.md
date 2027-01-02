@@ -23,15 +23,16 @@ Open **http://localhost:8765** in your browser. Any `.las` files placed in the s
 
 ## Features
 
-- **USGS 3DEP Live US Streaming (`🌎 Stream from USGS Map`):** Pan/zoom an interactive Satellite or Street map anywhere in the US (or search by place / Lat, Lon), pick an area (`1,500`–`12,000 ft`), and stream a 1-meter Float32 bare-earth GeoTIFF directly from USGS 3DEP into the 3D FugroViewer TIN, 2D Hillshade/Slope studio, Cross-Sections, and GPS Waypoints—no `.las` download needed.
-- **Drag-and-Drop Multi-Tile Loader:** Drop 1–6+ `.las` files (LAS 1.0–1.4, Point Formats 0–10) anywhere on the page. Multiple tiles stitch seamlessly in real-world coordinates using a shared origin.
+- **Adaptive Mobile & Desktop UI:** Automatically detects phones/touchscreens vs. laptops/desktops at one shareable URL (with a manual `📱 Mobile` / `🖥 Desktop` toggle for tablets and foldables). Mobile launches straight into a full-screen USGS US Map picker (with a `📁 .las/.laz` file button), opens in 2D Hillshade first, provides Google Earth-style 3D Orbit (1-finger rotate + 2-finger pinch & pan) plus an optional on-screen Fly thumb pad, and auto-tunes safe GPU/RAM budgets (`ept_high`, 1250px TIN, 400×400 mesh, 1.0M point budget) to prevent mobile browser crashes.
+- **USGS 3DEP Live US Streaming (`🌎 Stream from USGS Map`):** Pan/zoom an interactive Satellite or Street map anywhere in the US with live place-name autocomplete (ArcGIS / Photon / Nominatim), `📍` GPS Near Me locate, and `🔗 Share Spot` deep links. Streams raw QL1/QL2 USGS 3DEP EPT `.laz` point clouds (sub-foot TIN + trees + intensity) or instant 1-meter Float32 bare-earth GeoTIFFs—no `.las` download needed.
+- **Drag-and-Drop Multi-Tile Loader:** Drop 1–6+ `.las` or compressed `.laz` files (LAS 1.0–1.4, Point Formats 0–10, decoded via local `laz-perf` WebAssembly) anywhere on the page. Multiple tiles stitch seamlessly in real-world coordinates using a shared origin.
 - **Automatic Bare Earth & Noise Stripping:**
   - Strips ASPRS noise (`Class 7`, `Class 18`, and `withheld` flags) automatically.
   - Displays **Bare Earth (`Class 2`)** by default with a live **Show Trees / Above Ground** toggle.
   - Includes a fallback grid minimum-Z ground filter for unclassified `.las` files.
-- **3D Fly-Through & FugroViewer-Style Faceted TIN Surface (`V`):**
-  - Builds a high-resolution **700×700 adaptive-diagonal bare-earth TIN mesh** (~980K crisp ~1.8 ft flat-faceted triangles per tile) that aligns triangle edges along ridges, earthworks, and creek banks (`Solid TIN (FugroViewer)`, `TIN + Points`, or `Points Only`).
-  - Signature muted **FugroViewer Earth (TIN)** hypsometric palette plus **Shaded Silver**, **High-Contrast Relief**, **Cividis**, **Turbo Bright**, **Elevation + Intensity**, **Intensity**, and **Classification**, with live **3D Sun Azimuth & Altitude** grazing sunlight, matte clay shading, and **Eye-Dome Lighting (EDL)** for point modes.
+- **3D Fly-Through & Faceted TIN Surface (`V`):**
+  - Builds a high-resolution **adaptive-diagonal bare-earth TIN mesh** (700×700 ~980K triangles on desktop, 400×400 ~320K triangles on mobile) that aligns triangle edges along ridges, earthworks, and creek banks (`Solid TIN Surface`, `TIN + Points`, or `Points Only`).
+  - Signature muted **Classic Earth (TIN)** hypsometric palette plus **Shaded Silver**, **High-Contrast Relief**, **Cividis**, **Turbo Bright**, **Elevation + Intensity**, **Intensity**, and **Classification**, with live **3D Sun Azimuth & Altitude** grazing sunlight, matte clay shading, and **Eye-Dome Lighting (EDL)** for point modes.
 - **2D Delaunay TIN Hillshade & Slope Studio (`V`):**
   - Pure-JS 2D sweep-hull **Delaunay TIN** triangulator & exact barycentric scanline rasterizer at **0.5 ft/px (`2500×2500` Ultra)** or **1.0 ft/px (`1250×1250` Fast)** with 1:1 native zero-resample textures (up to `8192×8192`) and a tight 1-pixel gradient derivative.
   - 7 real-time GPU modes: **Classic TIN Hillshade**, **Multi-Directional Hillshade**, **Inverted Slope (Earthworks)**, **Hillshade + Slope Blend**, **Local Relief Model (LRM)**, **Red Relief Image Map (RRIM)**, and **Shaded Elevation**, plus optional **Elevation Contour Lines**.
@@ -67,6 +68,12 @@ Open **http://localhost:8765** in your browser. Any `.las` files placed in the s
 - `usgs.js` — Interactive Satellite/OSM US map picker and pure-JS Float32 GeoTIFF streamer for USGS 3DEP Elevation ImageServer
 - `sw.js`, `manifest.json`, `icon-192.png`, `icon-512.png` — Offline-capable PWA assets
 - `server.py` — Optional zero-dependency local Python 3 HTTP server with `Range` streaming
+
+## Notes
+
+- GitHub Pages deploys directly from `main` / `/(root)`.
+- `v1.0-stable` git tag marks the pre-USGS rollback point.
+- Local autostart runs via `/home/droid/.config/systemd/user/lidar-viewer.service` with `LIDAR_HOST=0.0.0.0`.
 
 ## Disclaimer
 

@@ -7,6 +7,31 @@ const CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB streaming chunks
 const STRIDE_BYTES = 16; // float32 x,y,z (12B) + uint16 intensity (2B) + uint8 cls (1B) + uint8 ret (1B)
 const STRIDE_U32 = 4;
 const CANOPY_CAP_SMART = 600_000; // Smart cap per tile for toggleable canopy preview (~9.6 MB)
+const M_TO_FT = 3.280839895013123;
+const DEG2RAD = Math.PI / 180;
+
+// Lazy-loaded local WebAssembly LAZ decompressor (vendor/laz-perf)
+let lazPerfPromise = null;
+function getLazPerf() {
+  if (!lazPerfPromise) {
+    importScripts("./vendor/laz-perf/laz-perf.js");
+    lazPerfPromise = createLazPerf({
+      locateFile: (p) => (p.endsWith(".wasm") ? "./vendor/laz-perf/laz-perf.wasm" : p),
+    });
+  }
+  return lazPerfPromise;
+}
+
+async function readAllBytes(source) {
+  if (source.file) {
+    return new Uint8Array(await source.file.arrayBuffer());
+  }
+  const resp = await fetch(source.url);
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status} while downloading ${source.name}`);
+  }
+  return new Uint8Array(await resp.arrayBuffer());
+}
 
 function readAscii(bytes, start, len) {
   let out = "";
@@ -75,17 +100,13 @@ function parseHeader(buf) {
     if (ext > 0) numPoints = ext;
   }
 
-  if (isCompressed) {
-    throw new Error(
-      "This file is LAZ-compressed. Please decompress it to uncompressed .las first (e.g., via las2las or PDAL)."
-    );
-  }
   if (pdrf > 10) {
     throw new Error(`Unsupported LAS Point Data Record Format: ${pdrf}`);
   }
 
   return {
     version: `${verMajor}.${verMinor}`,
+    isCompressed,
     headerSize,
     offsetToPoints,
     numVlrs,
@@ -759,13 +780,13 @@ function rasterizeTinToDem(coords, zVals, triangles, width, height) {
 }
 
 // Rasterizes bare-earth ground points into a high-res Float32 DEM using true 2D Delaunay TIN
-// (matching SciPy LinearNDInterpolator / FugroViewer TIN sharpness!).
-function buildBareEarthDem(groundCells, localBounds, units, demResMode, reportProgress) {
+// (matching SciPy LinearNDInterpolator bare-earth TIN sharpness).
+function buildBareEarthDem(groundCells, localBounds, units, demResMode, reportProgress, isMobile = false) {
   const spanX = Math.max(localBounds.maxX - localBounds.minX, 1e-3);
   const spanY = Math.max(localBounds.maxY - localBounds.minY, 1e-3);
   const isUltra = demResMode !== "fast";
   const targetStep = units === "m" ? (isUltra ? 0.16 : 0.32) : (isUltra ? 0.5 : 1.0);
-  const maxDim = isUltra ? 2500 : 1300;
+  const maxDim = isUltra ? (isMobile ? 1800 : 2500) : (isMobile ? 1150 : 1300);
 
   let width = Math.max(64, Math.min(maxDim, Math.round(spanX / targetStep)));
   let height = Math.max(64, Math.min(maxDim, Math.round(spanY / targetStep)));
@@ -811,8 +832,8 @@ function buildBareEarthDem(groundCells, localBounds, units, demResMode, reportPr
 
   if (occupied === 0) return null;
 
-  // Build exact sub-pixel vertex arrays for Delaunay TIN (cap at 2.4M vertices for safety)
-  const maxVerts = 2_400_000;
+  // Build exact sub-pixel vertex arrays for Delaunay TIN (device-aware vertex cap for safety)
+  const maxVerts = isMobile ? (isUltra ? 1_200_000 : 750_000) : 2_400_000;
   const keepRatio = occupied > maxVerts ? maxVerts / occupied : 1.0;
   const estVerts = Math.min(occupied, maxVerts);
   const coords = new Float64Array(estVerts * 2);
@@ -889,9 +910,14 @@ self.onmessage = async (e) => {
     return;
   }
 
+  if (msg.type === "loadUsgsEpt") {
+    await handleLoadUsgsEpt(msg);
+    return;
+  }
+
   if (msg.type !== "loadTile") return;
 
-  const { id, source, worldOrigin, importMode = "bare_earth_plus_canopy", demResMode = "ultra", skipDemBuild = false } = msg;
+  const { id, source, worldOrigin, importMode = "bare_earth_plus_canopy", demResMode = "ultra", skipDemBuild = false, isMobile = false } = msg;
 
   try {
     const t0 = performance.now();
@@ -923,10 +949,11 @@ self.onmessage = async (e) => {
         ? null
         : Array.from({ length: NUM_CELLS }, () => new PointCellBuffer(4096));
 
-    // Decide canopy sampling stride for smart mode (~600k max above-ground points per tile)
+    // Decide canopy sampling stride for smart mode (lower cap on mobile to stay well within RAM)
+    const canopyCap = isMobile ? 250_000 : CANOPY_CAP_SMART;
     let canopyStep = 1;
-    if (importMode === "bare_earth_plus_canopy" && hdr.numPoints > CANOPY_CAP_SMART) {
-      canopyStep = Math.max(1, Math.floor((hdr.numPoints * 0.5) / CANOPY_CAP_SMART));
+    if (importMode === "bare_earth_plus_canopy" && hdr.numPoints > canopyCap) {
+      canopyStep = Math.max(1, Math.floor((hdr.numPoints * 0.5) / canopyCap));
     }
 
     const pLen = hdr.pointLen;
@@ -955,110 +982,179 @@ self.onmessage = async (e) => {
     let hasPreclassifiedGround = false;
     let checkedPreclass = false;
 
-    while (readPoints < totalPoints) {
-      const batchPts = Math.min(pointsPerChunk, totalPoints - readPoints);
-      const byteStart = hdr.offsetToPoints + readPoints * pLen;
-      const byteEnd = byteStart + batchPts * pLen;
+    const sx = hdr.scaleX, sy = hdr.scaleY, sz = hdr.scaleZ;
+    const ox = hdr.offsetX, oy = hdr.offsetY, oz = hdr.offsetZ;
+    const wox = origin.x, woy = origin.y, woz = origin.z;
+    const hMinX = hdr.minX, hMinY = hdr.minY;
 
-      const chunkBuf = await readSlice(source, byteStart, byteEnd);
-      const dv = new DataView(chunkBuf);
-      const bytes = new Uint8Array(chunkBuf);
-      const actualPts = Math.floor(chunkBuf.byteLength / pLen);
+    const ingestPointRecord = (dv, bytes, off, gIdx) => {
+      let cls, withheld, retInfo;
+      if (isFmt6Plus) {
+        cls = bytes[off + 16];
+        withheld = (bytes[off + 15] & 0x04) !== 0;
+        retInfo = bytes[off + 14];
+      } else {
+        const cb = bytes[off + 15];
+        cls = cb & 0x1f;
+        withheld = (cb & 0x80) !== 0;
+        const rb = bytes[off + 14];
+        retInfo = (rb & 0x07) | (((rb >> 3) & 0x07) << 4);
+      }
 
-      if (!checkedPreclass) {
-        checkedPreclass = true;
-        // Peek across first batch to see if Class 2 exists
-        for (let i = 0; i < actualPts; i += 4) {
-          const off = i * pLen;
-          const c = isFmt6Plus ? bytes[off + 16] : bytes[off + 15] & 0x1f;
-          if (c === 2) {
-            hasPreclassifiedGround = true;
-            break;
-          }
+      if (withheld || cls === 7 || cls === 18) {
+        noiseCount++;
+        return;
+      }
+
+      const isGround = cls === 2;
+      if (!isGround) {
+        canopyTotalCount++;
+        if (!canopyCells || (canopyStep > 1 && canopyTotalCount % canopyStep !== 0)) {
+          return;
         }
-        // If NO preclassified ground exists, make sure we collect points into canopyCells for fallback filter
+      }
+
+      const wx = dv.getInt32(off, true) * sx + ox;
+      const wy = dv.getInt32(off + 4, true) * sy + oy;
+      const wz = dv.getInt32(off + 8, true) * sz + oz;
+      const intensity = dv.getUint16(off + 12, true);
+
+      const lx = wx - wox;
+      const ly = wy - woy;
+      const lz = wz - woz;
+
+      let gx = ((wx - hMinX) * invSpanX) | 0;
+      let gy = ((wy - hMinY) * invSpanY) | 0;
+      if (gx < 0) gx = 0; else if (gx >= GRID) gx = GRID - 1;
+      if (gy < 0) gy = 0; else if (gy >= GRID) gy = GRID - 1;
+      const cellIdx = gy * GRID + gx;
+
+      if (isGround) {
+        groundCells[cellIdx].push(lx, ly, lz, intensity, cls, retInfo);
+        groundCount++;
+        if (lz < groundMinZ) groundMinZ = lz;
+        if (lz > groundMaxZ) groundMaxZ = lz;
+      } else {
+        canopyCells[cellIdx].push(lx, ly, lz, intensity, cls, retInfo);
+        canopyKeptCount++;
+      }
+
+      if (lz < allMinZ) allMinZ = lz;
+      if (lz > allMaxZ) allMaxZ = lz;
+
+      if (intSampleCount < intSampleMax && gIdx % intSampleStride === 0) {
+        intSamples[intSampleCount++] = intensity;
+      }
+    };
+
+    if (hdr.isCompressed) {
+      self.postMessage({
+        type: "progress",
+        id,
+        fraction: 0.05,
+        status: "Loading laz-perf WASM & reading compressed .laz…",
+      });
+      const [lp, rawBytes] = await Promise.all([getLazPerf(), readAllBytes(source)]);
+      const dataPtr = lp._malloc(rawBytes.length);
+      const ptPtr = lp._malloc(Math.max(pLen, 128));
+      const laszip = new lp.LASZip();
+      try {
+        lp.HEAPU8.set(rawBytes, dataPtr);
+        laszip.open(dataPtr, rawBytes.length);
+        const lzCount = laszip.getCount();
+        const lzPointLen = laszip.getPointLength();
+        const countToRead = lzCount > 0 ? lzCount : totalPoints;
+
+        // First quick pass up to 4096 pts to detect Class 2 presence
+        let seenGround = false;
+        const probeMax = Math.min(countToRead, 4096);
+        const probeBuf = new Uint8Array(probeMax * lzPointLen);
+        for (let i = 0; i < probeMax; i++) {
+          laszip.getPoint(ptPtr);
+          const rec = lp.HEAPU8.subarray(ptPtr, ptPtr + lzPointLen);
+          probeBuf.set(rec, i * lzPointLen);
+          const c = isFmt6Plus ? rec[16] : rec[15] & 0x1f;
+          if (c === 2) seenGround = true;
+        }
+        hasPreclassifiedGround = seenGround;
+        checkedPreclass = true;
         if (!hasPreclassifiedGround && !canopyCells) {
           canopyCells = Array.from({ length: NUM_CELLS }, () => new PointCellBuffer(estPerCell));
           canopyStep = 1;
         } else if (!hasPreclassifiedGround) {
           canopyStep = 1;
         }
+
+        const probeDv = new DataView(probeBuf.buffer);
+        for (let i = 0; i < probeMax; i++) {
+          ingestPointRecord(probeDv, probeBuf, i * lzPointLen, i);
+        }
+        readPoints = probeMax;
+
+        const progressStep = 65536;
+        for (let i = probeMax; i < countToRead; i++) {
+          laszip.getPoint(ptPtr);
+          const heapDv = new DataView(lp.HEAPU8.buffer, ptPtr, lzPointLen);
+          const heapBytes = lp.HEAPU8.subarray(ptPtr, ptPtr + lzPointLen);
+          ingestPointRecord(heapDv, heapBytes, 0, i);
+          if ((i & (progressStep - 1)) === 0) {
+            self.postMessage({
+              type: "progress",
+              id,
+              fraction: Math.min(0.92, i / countToRead),
+              status: `Decompressing LAZ ${(i / 1e6).toFixed(2)}M / ${(countToRead / 1e6).toFixed(2)}M pts…`,
+            });
+          }
+        }
+        readPoints = countToRead;
+      } finally {
+        laszip.delete();
+        lp._free(dataPtr);
+        lp._free(ptPtr);
       }
+    } else {
+      while (readPoints < totalPoints) {
+        const batchPts = Math.min(pointsPerChunk, totalPoints - readPoints);
+        const byteStart = hdr.offsetToPoints + readPoints * pLen;
+        const byteEnd = byteStart + batchPts * pLen;
 
-      const sx = hdr.scaleX, sy = hdr.scaleY, sz = hdr.scaleZ;
-      const ox = hdr.offsetX, oy = hdr.offsetY, oz = hdr.offsetZ;
-      const wox = origin.x, woy = origin.y, woz = origin.z;
-      const hMinX = hdr.minX, hMinY = hdr.minY;
+        const chunkBuf = await readSlice(source, byteStart, byteEnd);
+        const dv = new DataView(chunkBuf);
+        const bytes = new Uint8Array(chunkBuf);
+        const actualPts = Math.floor(chunkBuf.byteLength / pLen);
 
-      for (let i = 0; i < actualPts; i++) {
-        const off = i * pLen;
-        let cls, withheld, retInfo;
-        if (isFmt6Plus) {
-          cls = bytes[off + 16];
-          withheld = (bytes[off + 15] & 0x04) !== 0;
-          retInfo = bytes[off + 14];
-        } else {
-          const cb = bytes[off + 15];
-          cls = cb & 0x1f;
-          withheld = (cb & 0x80) !== 0;
-          const rb = bytes[off + 14];
-          retInfo = (rb & 0x07) | (((rb >> 3) & 0x07) << 4);
-        }
-
-        if (withheld || cls === 7 || cls === 18) {
-          noiseCount++;
-          continue;
-        }
-
-        const isGround = cls === 2;
-        if (!isGround) {
-          canopyTotalCount++;
-          if (!canopyCells || (canopyStep > 1 && canopyTotalCount % canopyStep !== 0)) {
-            continue;
+        if (!checkedPreclass) {
+          checkedPreclass = true;
+          // Peek across first batch to see if Class 2 exists
+          for (let i = 0; i < actualPts; i += 4) {
+            const off = i * pLen;
+            const c = isFmt6Plus ? bytes[off + 16] : bytes[off + 15] & 0x1f;
+            if (c === 2) {
+              hasPreclassifiedGround = true;
+              break;
+            }
+          }
+          // If NO preclassified ground exists, make sure we collect points into canopyCells for fallback filter
+          if (!hasPreclassifiedGround && !canopyCells) {
+            canopyCells = Array.from({ length: NUM_CELLS }, () => new PointCellBuffer(estPerCell));
+            canopyStep = 1;
+          } else if (!hasPreclassifiedGround) {
+            canopyStep = 1;
           }
         }
 
-        const wx = dv.getInt32(off, true) * sx + ox;
-        const wy = dv.getInt32(off + 4, true) * sy + oy;
-        const wz = dv.getInt32(off + 8, true) * sz + oz;
-        const intensity = dv.getUint16(off + 12, true);
-
-        const lx = wx - wox;
-        const ly = wy - woy;
-        const lz = wz - woz;
-
-        let gx = ((wx - hMinX) * invSpanX) | 0;
-        let gy = ((wy - hMinY) * invSpanY) | 0;
-        if (gx < 0) gx = 0; else if (gx >= GRID) gx = GRID - 1;
-        if (gy < 0) gy = 0; else if (gy >= GRID) gy = GRID - 1;
-        const cellIdx = gy * GRID + gx;
-
-        if (isGround) {
-          groundCells[cellIdx].push(lx, ly, lz, intensity, cls, retInfo);
-          groundCount++;
-          if (lz < groundMinZ) groundMinZ = lz;
-          if (lz > groundMaxZ) groundMaxZ = lz;
-        } else {
-          canopyCells[cellIdx].push(lx, ly, lz, intensity, cls, retInfo);
-          canopyKeptCount++;
+        for (let i = 0; i < actualPts; i++) {
+          ingestPointRecord(dv, bytes, i * pLen, readPoints + i);
         }
 
-        if (lz < allMinZ) allMinZ = lz;
-        if (lz > allMaxZ) allMaxZ = lz;
-
-        const gIdx = readPoints + i;
-        if (intSampleCount < intSampleMax && gIdx % intSampleStride === 0) {
-          intSamples[intSampleCount++] = intensity;
-        }
+        readPoints += actualPts;
+        self.postMessage({
+          type: "progress",
+          id,
+          fraction: Math.min(0.92, readPoints / totalPoints),
+          status: `Streaming ${(readPoints / 1e6).toFixed(2)}M / ${(totalPoints / 1e6).toFixed(2)}M pts…`,
+        });
       }
-
-      readPoints += actualPts;
-      self.postMessage({
-        type: "progress",
-        id,
-        fraction: Math.min(0.92, readPoints / totalPoints),
-        status: `Streaming ${(readPoints / 1e6).toFixed(2)}M / ${(totalPoints / 1e6).toFixed(2)}M pts…`,
-      });
     }
 
     let autoClassified = false;
@@ -1109,7 +1205,7 @@ self.onmessage = async (e) => {
       };
       dem = buildBareEarthDem(groundCells, tileLocalBounds, crsInfo.units, demResMode, (fraction, status) => {
         self.postMessage({ type: "progress", id, fraction, status });
-      });
+      }, isMobile);
     } else {
       self.postMessage({
         type: "progress",
@@ -1241,3 +1337,400 @@ self.onmessage = async (e) => {
     });
   }
 };
+
+// ---- High-Resolution USGS 3DEP EPT Point-Cloud Streamer (Parallel LAZ Fetch + WASM Decode + Delaunay TIN) ----
+async function handleLoadUsgsEpt(msg) {
+  const {
+    id,
+    baseUrl,
+    ept,
+    nodes,
+    lat,
+    lon,
+    boxFeet,
+    mercatorCenter,
+    queryBoundsMerc,
+    workunit,
+    ql,
+    estSpacingFt,
+    importMode = "bare_earth_plus_canopy",
+    demResMode = "ultra",
+    isMobile = false,
+  } = msg;
+
+  try {
+    const t0 = performance.now();
+    if (!nodes || nodes.length === 0) {
+      throw new Error("No EPT LiDAR nodes intersect this area.");
+    }
+
+    self.postMessage({
+      type: "progress",
+      id,
+      fraction: 0.04,
+      status: `Initializing laz-perf WASM for ${workunit} (${nodes.length} EPT nodes)…`,
+    });
+
+    const lp = await getLazPerf();
+
+    // Detect vertical unit from EPT WKT (USGS 3DEP EPT is almost always EPSG:3857 meters + NAVD88 meters)
+    const srsWkt = (ept && ept.srs && ept.srs.wkt) || "";
+    const vertMatch = srsWkt.match(/VERT_CS\[[\s\S]*?UNIT\["([^"]+)"/i);
+    const zToFeet = vertMatch && /foot|feet|ftUS/i.test(vertMatch[1]) ? 1.0 : M_TO_FT;
+
+    const cosLat = Math.max(0.15, Math.cos(lat * DEG2RAD));
+    const centerMx = mercatorCenter.mx;
+    const centerMy = mercatorCenter.my;
+    const qMinX = queryBoundsMerc.minX;
+    const qMaxX = queryBoundsMerc.maxX;
+    const qMinY = queryBoundsMerc.minY;
+    const qMaxY = queryBoundsMerc.maxY;
+
+    const halfFt = boxFeet * 0.5;
+    const spanFt = Math.max(boxFeet, 1e-6);
+    const invSpanX = GRID / spanFt;
+    const invSpanY = GRID / spanFt;
+
+    let groundCells = Array.from({ length: NUM_CELLS }, () => new PointCellBuffer(8192));
+    let canopyCells =
+      importMode === "bare_earth_only"
+        ? null
+        : Array.from({ length: NUM_CELLS }, () => new PointCellBuffer(4096));
+
+    const canopyStep = importMode === "bare_earth_plus_canopy" ? (isMobile ? 4 : 2) : 1;
+
+    let totalInBox = 0;
+    let groundCount = 0;
+    let canopyTotalCount = 0;
+    let canopyKeptCount = 0;
+    let noiseCount = 0;
+    let groundMinZ = Infinity;
+    let groundMaxZ = -Infinity;
+    let allMinZ = Infinity;
+    let allMaxZ = -Infinity;
+
+    const intSampleMax = 40000;
+    const intSamples = new Uint16Array(intSampleMax);
+    let intSampleCount = 0;
+
+    // Fetch & decode EPT .laz nodes with device-appropriate concurrent downloads
+    const CONCURRENCY = isMobile ? 6 : 10;
+    let nextIdx = 0;
+    let completed = 0;
+    let failedNodes = 0;
+
+    const decodeLazNode = (rawBytes) => {
+      if (!rawBytes || rawBytes.byteLength < 227) return;
+      const hdr = parseHeader(rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + Math.min(375, rawBytes.byteLength)));
+      const sx = hdr.scaleX, sy = hdr.scaleY, sz = hdr.scaleZ;
+      const ox = hdr.offsetX, oy = hdr.offsetY, oz = hdr.offsetZ;
+      const isFmt6Plus = hdr.pdrf >= 6;
+      const pLen = hdr.pointLen;
+
+      const dataPtr = lp._malloc(rawBytes.byteLength);
+      const ptPtr = lp._malloc(Math.max(pLen, 128));
+      const laszip = new lp.LASZip();
+      try {
+        lp.HEAPU8.set(rawBytes, dataPtr);
+        laszip.open(dataPtr, rawBytes.byteLength);
+        const count = laszip.getCount();
+        const recLen = laszip.getPointLength();
+
+        for (let i = 0; i < count; i++) {
+          laszip.getPoint(ptPtr);
+          const heapDv = new DataView(lp.HEAPU8.buffer, ptPtr, recLen);
+          const wxMerc = heapDv.getInt32(0, true) * sx + ox;
+          if (wxMerc < qMinX || wxMerc > qMaxX) continue;
+          const wyMerc = heapDv.getInt32(4, true) * sy + oy;
+          if (wyMerc < qMinY || wyMerc > qMaxY) continue;
+
+          const heapBytes = lp.HEAPU8.subarray(ptPtr, ptPtr + recLen);
+          let cls, withheld, retInfo;
+          if (isFmt6Plus) {
+            cls = heapBytes[16];
+            withheld = (heapBytes[15] & 0x04) !== 0;
+            retInfo = heapBytes[14];
+          } else {
+            const cb = heapBytes[15];
+            cls = cb & 0x1f;
+            withheld = (cb & 0x80) !== 0;
+            const rb = heapBytes[14];
+            retInfo = (rb & 0x07) | (((rb >> 3) & 0x07) << 4);
+          }
+
+          if (withheld || cls === 7 || cls === 18) {
+            noiseCount++;
+            continue;
+          }
+
+          const wzFt = (heapDv.getInt32(8, true) * sz + oz) * zToFeet;
+          if (!Number.isFinite(wzFt) || wzFt < -500 || wzFt > 25000) {
+            noiseCount++;
+            continue;
+          }
+
+          totalInBox++;
+          const isGround = cls === 2;
+          if (!isGround) {
+            canopyTotalCount++;
+            if (!canopyCells || (canopyStep > 1 && canopyTotalCount % canopyStep !== 0)) {
+              continue;
+            }
+          }
+
+          const intensity = heapDv.getUint16(12, true);
+          const lx = (wxMerc - centerMx) * cosLat * M_TO_FT;
+          const ly = (wyMerc - centerMy) * cosLat * M_TO_FT;
+
+          let gx = ((lx + halfFt) * invSpanX) | 0;
+          let gy = ((ly + halfFt) * invSpanY) | 0;
+          if (gx < 0) gx = 0; else if (gx >= GRID) gx = GRID - 1;
+          if (gy < 0) gy = 0; else if (gy >= GRID) gy = GRID - 1;
+          const cellIdx = gy * GRID + gx;
+
+          if (isGround) {
+            groundCells[cellIdx].push(lx, ly, wzFt, intensity, cls, retInfo);
+            groundCount++;
+            if (wzFt < groundMinZ) groundMinZ = wzFt;
+            if (wzFt > groundMaxZ) groundMaxZ = wzFt;
+          } else {
+            canopyCells[cellIdx].push(lx, ly, wzFt, intensity, cls, retInfo);
+            canopyKeptCount++;
+          }
+
+          if (wzFt < allMinZ) allMinZ = wzFt;
+          if (wzFt > allMaxZ) allMaxZ = wzFt;
+
+          if (intSampleCount < intSampleMax && (totalInBox & 15) === 0) {
+            intSamples[intSampleCount++] = intensity;
+          }
+        }
+      } finally {
+        laszip.delete();
+        lp._free(dataPtr);
+        lp._free(ptPtr);
+      }
+    };
+
+    const runPoolWorker = async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= nodes.length) break;
+        const node = nodes[idx];
+        try {
+          const resp = await fetch(`${baseUrl}/ept-data/${node.key}.laz`);
+          if (resp.ok) {
+            const ab = await resp.arrayBuffer();
+            decodeLazNode(new Uint8Array(ab));
+          } else {
+            failedNodes++;
+          }
+        } catch {
+          failedNodes++;
+        }
+        completed++;
+        if (completed === nodes.length || completed % 4 === 0) {
+          self.postMessage({
+            type: "progress",
+            id,
+            fraction: 0.06 + (completed / nodes.length) * 0.78,
+            status: `Streaming ${ql || "3DEP"} EPT ${completed}/${nodes.length} nodes (${(groundCount / 1e6).toFixed(2)}M bare-earth pts)…`,
+          });
+        }
+      }
+    };
+
+    const workers = [];
+    for (let w = 0; w < Math.min(CONCURRENCY, nodes.length); w++) {
+      workers.push(runPoolWorker());
+    }
+    await Promise.all(workers);
+
+    if (groundCount === 0 && canopyKeptCount === 0) {
+      throw new Error(`No LiDAR points found in ${workunit} for this footprint (${failedNodes} failed nodes).`);
+    }
+
+    // Shift raw elevations to local Z relative to true ground minimum elevation (preserves Float32 precision!)
+    const originZ = Number.isFinite(groundMinZ) ? groundMinZ : allMinZ;
+    const shiftCellZ = (cells) => {
+      if (!cells) return;
+      for (const cell of cells) {
+        for (let i = 0; i < cell.count; i++) {
+          cell.f32[i * 4 + 2] -= originZ;
+        }
+        if (cell.count > 0) {
+          cell.minZ -= originZ;
+          cell.maxZ -= originZ;
+        }
+      }
+    };
+    shiftCellZ(groundCells);
+    shiftCellZ(canopyCells);
+
+    if (Number.isFinite(groundMinZ)) {
+      groundMinZ -= originZ;
+      groundMaxZ -= originZ;
+    }
+    allMinZ -= originZ;
+    allMaxZ -= originZ;
+
+    // Fallback bare-earth classifier if legacy EPT had no Class 2 ground points
+    let autoClassified = false;
+    const tileLocalBounds = {
+      minX: -halfFt,
+      maxX: halfFt,
+      minY: -halfFt,
+      maxY: halfFt,
+    };
+
+    if (groundCount === 0 && canopyCells && canopyKeptCount > 0) {
+      self.postMessage({
+        type: "progress",
+        id,
+        fraction: 0.86,
+        status: "Unclassified EPT detected — running bare-earth ground filter…",
+      });
+      const res = classifyUnclassifiedCells(canopyCells, tileLocalBounds, "ft");
+      groundCells = res.groundCells;
+      canopyCells = importMode === "bare_earth_only" ? null : res.canopyCells;
+      groundCount = res.gCount;
+      canopyKeptCount = canopyCells ? res.cCount : 0;
+      autoClassified = true;
+      groundMinZ = Infinity;
+      groundMaxZ = -Infinity;
+      for (const cell of groundCells) {
+        if (cell.count > 0) {
+          if (cell.minZ < groundMinZ) groundMinZ = cell.minZ;
+          if (cell.maxZ > groundMaxZ) groundMaxZ = cell.maxZ;
+        }
+      }
+    }
+
+    self.postMessage({
+      type: "progress",
+      id,
+      fraction: 0.88,
+      status: "Building bare-earth Delaunay TIN DEM…",
+    });
+
+    const dem = buildBareEarthDem(groundCells, tileLocalBounds, "ft", demResMode, (fraction, status) => {
+      self.postMessage({ type: "progress", id, fraction, status });
+    }, isMobile);
+
+    // Robust 2%-98% elevation range
+    let zP2 = Number.isFinite(groundMinZ) ? groundMinZ : 0;
+    let zP98 = Number.isFinite(groundMaxZ) ? groundMaxZ : Math.max(1, allMaxZ);
+    if (dem && dem.buffer) {
+      const dArr = new Float32Array(dem.buffer);
+      const step = Math.max(1, Math.floor(dArr.length / 20000));
+      const samp = new Float32Array(Math.ceil(dArr.length / step));
+      let k = 0;
+      for (let i = 0; i < dArr.length; i += step) samp[k++] = dArr[i];
+      const sSub = samp.subarray(0, k).sort();
+      if (k > 20) {
+        zP2 = sSub[Math.floor(k * 0.02)];
+        zP98 = sSub[Math.floor(k * 0.98)];
+        if (zP98 <= zP2 + 0.1) {
+          zP2 = sSub[0];
+          zP98 = Math.max(sSub[k - 1], zP2 + 1.0);
+        }
+      }
+    }
+
+    let intP2 = 0;
+    let intP98 = 65535;
+    if (intSampleCount > 10) {
+      const sorted = intSamples.subarray(0, intSampleCount).sort();
+      intP2 = sorted[Math.floor(intSampleCount * 0.02)];
+      intP98 = sorted[Math.floor(intSampleCount * 0.98)];
+      if (intP98 <= intP2) intP98 = intP2 + 1;
+    }
+
+    const transferables = [];
+    if (dem && dem.buffer) transferables.push(dem.buffer);
+
+    const groundSubtiles = [];
+    const canopySubtiles = [];
+    for (let c = 0; c < NUM_CELLS; c++) {
+      const gChunk = groundCells[c].finalizeAndShuffle(0x1337 + c * 997);
+      if (gChunk) {
+        groundSubtiles.push(gChunk);
+        transferables.push(gChunk.buffer);
+      }
+      if (canopyCells) {
+        const cChunk = canopyCells[c].finalizeAndShuffle(0x7331 + c * 997);
+        if (cChunk) {
+          canopySubtiles.push(cChunk);
+          transferables.push(cChunk.buffer);
+        }
+      }
+    }
+
+    const elapsedMs = Math.round(performance.now() - t0);
+    const tileName = `USGS EPT ${ql || "LiDAR"} (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
+
+    self.postMessage(
+      {
+        type: "tileReady",
+        id,
+        name: tileName,
+        origin: { x: 0, y: 0, z: originZ },
+        mercatorCenter,
+        header: {
+          version: "EPT-LAZ",
+          pdrf: 6,
+          numPoints: totalInBox,
+          crsName: `USGS 3DEP EPT · ${workunit} (${ql || "LiDAR"}, ~${(estSpacingFt || 1.5).toFixed(1)} ft)`,
+          crsWkt: "",
+          units: "ft",
+          worldBounds: {
+            minX: -halfFt,
+            maxX: halfFt,
+            minY: -halfFt,
+            maxY: halfFt,
+            minZ: originZ,
+            maxZ: originZ + (Number.isFinite(groundMaxZ) ? groundMaxZ : allMaxZ),
+          },
+          localBounds: {
+            minX: -halfFt,
+            maxX: halfFt,
+            minY: -halfFt,
+            maxY: halfFt,
+            minZ: Number.isFinite(groundMinZ) ? groundMinZ : 0,
+            maxZ: Number.isFinite(groundMaxZ) ? groundMaxZ : Math.max(1, allMaxZ),
+            allMinZ: Number.isFinite(allMinZ) ? allMinZ : 0,
+            allMaxZ: Number.isFinite(allMaxZ) ? allMaxZ : 1,
+          },
+        },
+        stats: {
+          totalPoints: totalInBox,
+          groundCount,
+          canopyTotalCount,
+          canopyKeptCount,
+          noiseCount,
+          autoClassified,
+          intP2,
+          intP98,
+          zP2,
+          zP98,
+          elapsedMs,
+          fromUsgs: true,
+          fromUsgsEpt: true,
+          eptWorkunit: workunit,
+          eptQl: ql || "LiDAR",
+          estSpacingFt,
+        },
+        groundSubtiles,
+        canopySubtiles,
+        dem,
+      },
+      transferables
+    );
+  } catch (err) {
+    self.postMessage({
+      type: "error",
+      id,
+      error: err.message || String(err),
+    });
+  }
+}

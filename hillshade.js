@@ -337,18 +337,27 @@ export class HillshadeRenderer {
     // 2D Viewport state
     this.pan = [0.5, 0.5]; // normalized [0..1] center
     this.zoom = 1.0;       // physical pixels per DEM texel
+    this.maxDpr = 2;
 
     this.settings = {
       mode: 0,           // 0 Crisp TIN Hillshade, 1 Multi-Dir, 2 Inv Slope, 3 HS+Slope, 4 LRM, 5 Elev+HS, 6 RRIM
       azimuthDeg: 315,   // NW classic GIS sun
       altitudeDeg: 35,   // Crisp low-medium sun angle for earthworks
-      zFactor: 2.5,      // High micro-relief clarity matching Python/FugroViewer TIN renders
+      zFactor: 2.5,      // High micro-relief clarity for archaeological & bare-earth TIN renders
       smooth: 0.0,       // 0% smooth by default for tack-sharp 1-pixel TIN edges
       contrast: 1.30,
       lrmRadius: 22,
       contours: false,
       contourInterval: 5.0,
     };
+  }
+
+  setDeviceProfile({ isMobile }) {
+    this.maxDpr = isMobile ? 1.5 : 2;
+  }
+
+  _useDesktopSidebarPad(sidebarVisible) {
+    return sidebarVisible && !document.body.classList.contains("ui-mobile") && window.innerWidth > 820;
   }
 
   hasMosaic() {
@@ -507,22 +516,24 @@ export class HillshadeRenderer {
 
   fitView(sidebarVisible = true) {
     if (!this.hasMosaic()) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
     const cw = Math.max(1, this.canvas.width);
     const ch = Math.max(1, this.canvas.height);
-    const leftPad = sidebarVisible && window.innerWidth > 820 ? 295 * dpr : 24 * dpr;
-    const usableW = Math.max(120, cw - leftPad - 40 * dpr);
-    const usableH = Math.max(120, ch - 76 * dpr);
+    const desktopPad = this._useDesktopSidebarPad(sidebarVisible);
+    const leftPad = desktopPad ? 295 * dpr : 16 * dpr;
+    const vertPad = document.body.classList.contains("ui-mobile") ? 132 * dpr : 76 * dpr;
+    const usableW = Math.max(120, cw - leftPad - 24 * dpr);
+    const usableH = Math.max(120, ch - vertPad);
 
     this.zoom = Math.min(usableW / this.mosaicW, usableH / this.mosaicH) * 0.94;
-    // Shift pan slightly left so the mosaic centers cleanly in the area right of the sidebar
-    const shiftPx = sidebarVisible && window.innerWidth > 820 ? -leftPad * 0.5 : 0;
+    // Shift pan slightly left so the mosaic centers cleanly in the area right of the desktop sidebar
+    const shiftPx = desktopPad ? -leftPad * 0.5 : 0;
     this.pan = [0.5 + shiftPx / (this.zoom * this.mosaicW), 0.5];
   }
 
   panByCssPixels(dxCss, dyCss) {
     if (!this.hasMosaic()) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
     this.pan[0] -= (dxCss * dpr) / (this.zoom * this.mosaicW);
     this.pan[1] += (dyCss * dpr) / (this.zoom * this.mosaicH);
   }
@@ -530,7 +541,6 @@ export class HillshadeRenderer {
   zoomAtClientPoint(clientX, clientY, factor) {
     if (!this.hasMosaic()) return;
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const u = (clientX - rect.left) / Math.max(1, rect.width);
     const v = 1.0 - (clientY - rect.top) / Math.max(1, rect.height);
     const screenX = (u - 0.5) * this.canvas.width;
@@ -551,8 +561,8 @@ export class HillshadeRenderer {
   // Return local (lx, ly, localZ, visibleSpan) of the current 2D viewport center (offset for sidebar)
   getViewportCenterLocal(sidebarVisible = true) {
     if (!this.hasMosaic() || !this.mosaicBounds) return null;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const leftPad = sidebarVisible && window.innerWidth > 820 ? 295 * dpr : 0;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+    const leftPad = this._useDesktopSidebarPad(sidebarVisible) ? 295 * dpr : 0;
     const screenX = leftPad * 0.5;
     const tcX = this.pan[0] * this.mosaicW + screenX / Math.max(this.zoom, 1e-4);
     const tcY = this.pan[1] * this.mosaicH;
@@ -573,8 +583,8 @@ export class HillshadeRenderer {
   // Center 2D viewport on a specific local (lx, ly) point (e.g. clicking a waypoint)
   centerOnLocal(lx, ly, minZoom = 2.0, sidebarVisible = true) {
     if (!this.hasMosaic() || !this.mosaicBounds) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const leftPad = sidebarVisible && window.innerWidth > 820 ? 295 * dpr : 0;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+    const leftPad = this._useDesktopSidebarPad(sidebarVisible) ? 295 * dpr : 0;
     const b = this.mosaicBounds;
     const tcX = ((lx - b.minX) / Math.max(b.maxX - b.minX, 1e-6)) * this.mosaicW;
     const tcY = ((ly - b.minY) / Math.max(b.maxY - b.minY, 1e-6)) * this.mosaicH;
@@ -795,7 +805,7 @@ export class HillshadeRenderer {
 
   render(worldOriginZ = 0) {
     const gl = this.gl;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
     const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {

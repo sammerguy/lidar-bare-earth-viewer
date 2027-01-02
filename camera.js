@@ -1,5 +1,5 @@
-// FugroViewer-style Z-Up 3D Camera supporting both Fly Mode (WASD + Mouse Look)
-// and Orbit Mode (Drag Orbit / Right-Drag Pan / Wheel Zoom), plus touch support.
+// Z-Up 3D Camera supporting both Fly Mode (WASD + Mouse Look / Mobile Thumb Pad)
+// and Orbit Mode (Drag Orbit / Right-Drag Pan / Wheel Zoom / 2-Finger Pinch & Pan).
 
 function mat4Perspective(fovRad, aspect, near, far) {
   const f = 1.0 / Math.tan(fovRad * 0.5);
@@ -130,6 +130,11 @@ export class SceneCamera {
     // Touch pinch/pan state
     this.touches = new Map();
     this.lastPinchDist = 0;
+    this.lastPinchMidX = 0;
+    this.lastPinchMidY = 0;
+
+    // Virtual mobile flight pad state (fwd, right, up in [-1..1])
+    this.virtualMove = { fwd: 0, right: 0, up: 0 };
 
     this._bindEvents();
   }
@@ -218,8 +223,19 @@ export class SceneCamera {
     this._syncOrbitPos();
   }
 
+  setVirtualMove(fwd = 0, right = 0, up = 0) {
+    this.virtualMove.fwd = fwd;
+    this.virtualMove.right = right;
+    this.virtualMove.up = up;
+  }
+
   update(dt) {
-    if (!this.enabled || this.keys.size === 0) return false;
+    if (!this.enabled) return false;
+    const hasVirtual =
+      Math.abs(this.virtualMove.fwd) > 0.01 ||
+      Math.abs(this.virtualMove.right) > 0.01 ||
+      Math.abs(this.virtualMove.up) > 0.01;
+    if (this.keys.size === 0 && !hasVirtual) return false;
     let speed = this.flySpeed;
     if (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight")) speed *= 3.0;
     if (this.keys.has("AltLeft") || this.keys.has("AltRight")) speed *= 0.25;
@@ -248,11 +264,18 @@ export class SceneCamera {
       dz -= 1;
     }
 
+    if (hasVirtual) {
+      dx += fwd[0] * this.virtualMove.fwd + right[0] * this.virtualMove.right;
+      dy += fwd[1] * this.virtualMove.fwd + right[1] * this.virtualMove.right;
+      dz += fwd[2] * this.virtualMove.fwd + this.virtualMove.up;
+    }
+
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-6) return false;
-    dx = (dx / len) * step;
-    dy = (dy / len) * step;
-    dz = (dz / len) * step;
+    const mag = hasVirtual && this.keys.size === 0 ? Math.min(1, len) * step : step;
+    dx = (dx / len) * mag;
+    dy = (dy / len) * mag;
+    dz = (dz / len) * mag;
 
     if (this.mode === "fly") {
       this.pos[0] += dx;
@@ -373,17 +396,22 @@ export class SceneCamera {
       { passive: false }
     );
 
-    // Touch controls (1 finger = look/orbit, 2 fingers = pinch zoom/dolly)
+    // Touch controls (1 finger = orbit/look, 2 fingers = pinch zoom/dolly + 2-finger pan)
     el.addEventListener(
       "touchstart",
       (e) => {
         if (!this.enabled) return;
+        if (this.touches.size === 0) {
+          this.dragMoved = 0;
+        }
         for (const t of e.changedTouches) {
           this.touches.set(t.identifier, { x: t.clientX, y: t.clientY });
         }
         if (this.touches.size === 2) {
           const pts = Array.from(this.touches.values());
           this.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          this.lastPinchMidX = (pts[0].x + pts[1].x) * 0.5;
+          this.lastPinchMidY = (pts[0].y + pts[1].y) * 0.5;
         }
       },
       { passive: true }
@@ -400,8 +428,9 @@ export class SceneCamera {
           if (prev) {
             const dx = t.clientX - prev.x;
             const dy = t.clientY - prev.y;
-            this.yaw += dx * 0.005;
-            this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy * 0.005));
+            this.dragMoved += Math.hypot(dx, dy);
+            this.yaw += dx * 0.0052;
+            this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy * 0.0052));
             if (this.mode === "orbit") this._syncOrbitPos();
             prev.x = t.clientX;
             prev.y = t.clientY;
@@ -416,17 +445,41 @@ export class SceneCamera {
           }
           const pts = Array.from(this.touches.values());
           const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          const midX = (pts[0].x + pts[1].x) * 0.5;
+          const midY = (pts[0].y + pts[1].y) * 0.5;
           const delta = dist - this.lastPinchDist;
+          const mdx = midX - this.lastPinchMidX;
+          const mdy = midY - this.lastPinchMidY;
+          this.dragMoved += Math.abs(delta) + Math.hypot(mdx, mdy);
+
           this.lastPinchDist = dist;
+          this.lastPinchMidX = midX;
+          this.lastPinchMidY = midY;
+
+          const right = this.getRight();
+          const fwd = this.getForward();
+
           if (this.mode === "orbit") {
-            this.orbitDist = Math.max(15, Math.min(25000, this.orbitDist * (1 - delta * 0.004)));
+            // Pinch zoom
+            if (Math.abs(delta) > 0.25) {
+              this.orbitDist = Math.max(15, Math.min(25000, this.orbitDist * (1 - delta * 0.0045)));
+            }
+            // 2-finger pan across terrain
+            const panScale = this.orbitDist * 0.0017;
+            const upX = right[1] * fwd[2] - right[2] * fwd[1];
+            const upY = right[2] * fwd[0] - right[0] * fwd[2];
+            const upZ = right[0] * fwd[1] - right[1] * fwd[0];
+            this.target[0] += (-right[0] * mdx + upX * mdy) * panScale;
+            this.target[1] += (-right[1] * mdx + upY * mdy) * panScale;
+            this.target[2] += (-right[2] * mdx + upZ * mdy) * panScale;
             this._syncOrbitPos();
           } else {
-            const fwd = this.getForward();
+            // Pinch forward/backward dolly + 2-finger lateral/vertical strafe
             const step = delta * Math.max(1.5, this.flySpeed * 0.008);
-            this.pos[0] += fwd[0] * step;
-            this.pos[1] += fwd[1] * step;
-            this.pos[2] += fwd[2] * step;
+            const panScale = this.flySpeed * 0.0022;
+            this.pos[0] += fwd[0] * step - right[0] * mdx * panScale;
+            this.pos[1] += fwd[1] * step - right[1] * mdx * panScale;
+            this.pos[2] += fwd[2] * step + mdy * panScale;
           }
         }
       },
@@ -435,6 +488,12 @@ export class SceneCamera {
 
     const endTouch = (e) => {
       for (const t of e.changedTouches) this.touches.delete(t.identifier);
+      if (this.touches.size === 2) {
+        const pts = Array.from(this.touches.values());
+        this.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        this.lastPinchMidX = (pts[0].x + pts[1].x) * 0.5;
+        this.lastPinchMidY = (pts[0].y + pts[1].y) * 0.5;
+      }
     };
     el.addEventListener("touchend", endTouch, { passive: true });
     el.addEventListener("touchcancel", endTouch, { passive: true });

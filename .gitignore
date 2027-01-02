@@ -4,6 +4,29 @@
 *.laz
 *.LAZ
 *.zip
+*.tif
+*.tiff
+
+# Privacy & copyright guardrails — NEVER commit site coordinates, GeoJSON, KMZ, renders, or source PDFs
+*.geojson
+*.GeoJSON
+*.kmz
+*.KMZ
+*.kml
+*.KML
+*.gpx
+*.GPX
+*.pdf
+*.PDF
+data.js
+local-data/
+atlas-data/
+earthworks-private/
+private-data/
+private-refs/
+renders/
+exports/
+bundles/
 
 # Python & OS clutter
 __pycache__/

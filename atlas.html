@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Earthworks Research Atlas — Local-First LiDAR Map</title>
+  <meta name="theme-color" content="#0b1017" />
+  <link rel="stylesheet" href="./vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="./atlas/atlas.css" />
+</head>
+<body>
+  <!-- Main Interactive Leaflet Map -->
+  <div id="map" class="map-canvas"></div>
+
+  <!-- Optional Read-Only Stewardship Banner (shown in exported researcher bundles) -->
+  <div id="stewardship-banner" class="stewardship-banner hidden">
+    <div class="stewardship-banner-text">
+      <strong>🔒 Confidential Academic Research Bundle (Read-Only)</strong> — Do not publish exact site coordinates publicly.
+    </div>
+    <div class="stewardship-banner-actions">
+      <button id="btn-view-notice" class="mini-pill" type="button">View Notice</button>
+      <button id="btn-dismiss-banner" class="icon-btn-sm" type="button" title="Dismiss banner">✕</button>
+    </div>
+  </div>
+
+  <!-- Empty-by-Default Landing Overlay (never shown when data.js is preloaded in a researcher bundle) -->
+  <div id="empty-overlay" class="empty-overlay">
+    <div id="atlas-dropzone" class="empty-card">
+      <div class="hero-badge">LOCAL-FIRST RESEARCH ATLAS</div>
+      <h1>Earthworks &amp; LiDAR Atlas</h1>
+      <p class="empty-sub">
+        This reader contains <strong>zero hosted site data</strong>. Load your private local folder, GeoJSON, or Google My Maps <code>.kmz</code> export directly in your browser.
+      </p>
+      <div class="privacy-note">
+        🔒 100% local &amp; private — coordinates, custom renders, and reference notes stay on your machine unless you explicitly package a vetted researcher bundle.
+      </div>
+
+      <div class="empty-actions">
+        <button id="btn-open-folder" class="primary-btn" type="button">📂 Open Local Atlas Folder</button>
+        <button id="btn-import-files" class="secondary-btn" type="button">📥 Load GeoJSON / .kmz / .zip</button>
+        <button id="btn-start-blank" class="ghost-btn" type="button">✨ Start New Empty Atlas</button>
+      </div>
+      <div id="empty-server-row" class="empty-server-row hidden">
+        <button id="btn-load-server" class="accent-btn" type="button">⚡ Load Mounted Local Server Data</button>
+      </div>
+      <p class="empty-hint">
+        Tip: You can also drag &amp; drop a <code>.geojson</code>, Google My Maps <code>.kmz</code>, or researcher <code>.zip</code> anywhere onto this window.
+      </p>
+    </div>
+  </div>
+
+  <!-- Full-window Drag Overlay -->
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-overlay-card">
+      <div class="drop-icon">⬇</div>
+      <div class="drop-title">Drop GeoJSON, Google My Maps .kmz, or Researcher .zip</div>
+      <div class="drop-sub">Processed 100% locally in your browser (private PDFs are automatically ignored)</div>
+    </div>
+  </div>
+
+  <!-- Hidden file inputs -->
+  <input id="input-import-file" type="file" accept=".geojson,.json,.kmz,.kml,.zip" multiple hidden />
+  <input id="input-render-file" type="file" accept=".png,.jpg,.jpeg,.webp,.svg" multiple hidden />
+
+  <!-- Sidebar Reopen Button -->
+  <button id="btn-sidebar-open" class="floating-toggle hidden" type="button" title="Show Atlas sidebar">☰ Sites</button>
+
+  <!-- Left Research Sidebar -->
+  <aside id="sidebar" class="sidebar">
+    <div class="sidebar-header">
+      <div class="sidebar-title-wrap">
+        <div class="title-row">
+          <span id="atlas-title" class="atlas-title">Earthworks Atlas</span>
+          <span id="mode-badge" class="mode-badge local">Local</span>
+        </div>
+        <div id="atlas-subtitle" class="atlas-subtitle">0 sites loaded</div>
+      </div>
+      <button id="btn-sidebar-close" class="icon-btn" type="button" title="Hide sidebar">✕</button>
+    </div>
+
+    <!-- Author / Workspace Toolbar (hidden in Read-Only Researcher Bundles) -->
+    <div id="author-toolbar" class="toolbar">
+      <button id="btn-tb-folder" class="tb-btn" type="button" title="Open local folder (File System Access API)">📂 Folder</button>
+      <button id="btn-tb-import" class="tb-btn" type="button" title="Import GeoJSON, Google My Maps .kmz/.kml, or .zip">📥 Import</button>
+      <button id="btn-tb-edit" class="tb-btn" type="button" title="Toggle Author Edit Mode (add/edit sites & polygons)">✏ Edit</button>
+      <button id="btn-tb-save" class="tb-btn hidden" type="button" title="Save sites.geojson & renders to local folder / server">💾 Save</button>
+      <button id="btn-tb-export" class="tb-btn accent" type="button" title="Package vetted offline researcher .zip or sanitized QGIS GeoJSON">📦 Export</button>
+    </div>
+
+    <!-- Read-Only Researcher Toolbar (shown ONLY in Read-Only Researcher Bundles) -->
+    <div id="researcher-toolbar" class="toolbar hidden">
+      <button id="btn-ro-notice" class="tb-btn" type="button">🔒 Stewardship Notice</button>
+      <button id="btn-ro-geojson" class="tb-btn accent" type="button" title="Download this vetted GeoJSON layer for QGIS / ArcGIS">⬇ QGIS GeoJSON</button>
+    </div>
+
+    <!-- Author Drawing Sub-Bar (visible only when Edit Mode is active) -->
+    <div id="edit-bar" class="edit-bar hidden">
+      <button id="btn-add-point" class="edit-action-btn" type="button" title="Click anywhere on map to place a new site pin">+ Add Point</button>
+      <button id="btn-draw-poly" class="edit-action-btn" type="button" title="Click vertices on map to trace an earthwork enclosure polygon">⬠ Draw Enclosure</button>
+      <button id="btn-finish-poly" class="edit-action-btn primary hidden" type="button">✓ Finish</button>
+      <button id="btn-cancel-draw" class="edit-action-btn hidden" type="button">Cancel</button>
+    </div>
+
+    <!-- Search & Archaeological Filters -->
+    <div class="filters-box">
+      <div class="search-wrap">
+        <input id="search-input" type="search" placeholder="Search name, OAI ID (33Bu55), notes, citation…" autocomplete="off" />
+      </div>
+
+      <button id="btn-filter-rediscovered" class="quick-filter-pill" type="button">
+        ✨ Previously Lost — Visible in LiDAR (<span id="count-rediscovered">0</span>)
+      </button>
+
+      <div class="filter-grid">
+        <select id="filter-status" title="Filter by site status">
+          <option value="all">All Statuses</option>
+          <option value="rediscovered_lidar">Previously Lost (LiDAR)</option>
+          <option value="extant">Extant (Confirmed)</option>
+          <option value="plowed_faint">Plowed / Faint Relief</option>
+          <option value="excavated_destroyed">Excavated / Destroyed</option>
+          <option value="unconfirmed">Historical Lead</option>
+        </select>
+
+        <select id="filter-type" title="Filter by earthwork type">
+          <option value="all">All Types</option>
+          <option value="mound">Mound</option>
+          <option value="enclosure">Enclosure</option>
+          <option value="hilltop_fort">Hilltop Fortification</option>
+          <option value="effigy">Effigy</option>
+          <option value="earthwork_complex">Earthwork Complex</option>
+          <option value="cemetery">Cemetery / Burial</option>
+          <option value="possible">Possible / Unverified</option>
+          <option value="other">Other Site</option>
+        </select>
+
+        <select id="filter-county" title="Filter by county">
+          <option value="all">All Counties</option>
+        </select>
+
+        <select id="filter-visibility" title="Filter by export visibility (local only)">
+          <option value="all">All Visibility</option>
+          <option value="researcher">Vetted Researcher</option>
+          <option value="public_summary">Open Park</option>
+          <option value="private">Private (Local Only)</option>
+        </select>
+      </div>
+
+      <div class="filter-meta-row">
+        <span id="filter-count-label">Showing 0 of 0</span>
+        <button id="btn-fit-all" class="link-btn" type="button">⌖ Fit All</button>
+      </div>
+    </div>
+
+    <!-- Scrollable Site List -->
+    <div id="site-list" class="site-list"></div>
+  </aside>
+
+  <!-- Floating Basemap & LiDAR Hillshade Overlay Control (Top-Right) -->
+  <div id="map-controls" class="map-controls">
+    <div class="map-ctrl-row">
+      <span class="ctrl-label">Base</span>
+      <div class="seg-btns" id="basemap-btns">
+        <button class="seg-btn active" data-base="satellite" type="button">Satellite</button>
+        <button class="seg-btn" data-base="historic_topo" type="button" title="Classic scanned USGS 7.5-min topographic maps">Historic Topo</button>
+        <button class="seg-btn" data-base="usgs_topo" type="button">USGS Topo</button>
+        <button class="seg-btn" data-base="osm" type="button">OSM</button>
+      </div>
+    </div>
+    <div class="map-ctrl-row">
+      <label class="ctrl-check">
+        <input type="checkbox" id="chk-hillshade-overlay" checked />
+        <span>USGS LiDAR Relief</span>
+      </label>
+      <input type="range" id="rng-hillshade-opacity" min="0" max="1" step="0.05" value="0.55" title="USGS Bare-Earth Hillshade Opacity" />
+      <span id="val-hillshade-opacity" class="ctrl-val">55%</span>
+    </div>
+    <div class="map-ctrl-row compact">
+      <label class="ctrl-check">
+        <input type="checkbox" id="chk-labels-overlay" checked />
+        <span>Roads &amp; Labels</span>
+      </label>
+      <button id="btn-measure-dist" class="mini-pill" type="button" title="Measure distance & bearing between two points on map">📏 Measure</button>
+    </div>
+  </div>
+
+  <!-- Bottom-Right Live Coordinate & Measurement HUD -->
+  <div id="map-hud" class="map-hud">
+    <span id="hud-coords">Hover map for WGS84 coordinates</span>
+    <span id="hud-measure" class="hud-measure hidden"></span>
+  </div>
+
+  <!-- Right Slide-Over Site Detail Drawer -->
+  <aside id="detail-drawer" class="detail-drawer hidden">
+    <div class="detail-header">
+      <div>
+        <div id="detail-badges" class="detail-badges"></div>
+        <h2 id="detail-title" class="detail-title">Site Name</h2>
+        <div id="detail-loc" class="detail-loc"></div>
+      </div>
+      <button id="btn-detail-close" class="icon-btn" type="button" title="Close site details">✕</button>
+    </div>
+
+    <!-- Primary 1-Click LiDAR Launch Actions -->
+    <div class="detail-launch-row">
+      <a id="btn-launch-3d" class="launch-btn primary" href="#" target="_blank" rel="noopener">
+        ✈ Fly Around in 3D
+      </a>
+      <a id="btn-launch-2d" class="launch-btn secondary" href="#" target="_blank" rel="noopener">
+        🗺 2D LiDAR Relief
+      </a>
+    </div>
+    <div id="detail-launch-hint" class="detail-launch-hint">
+      Opens Bare-Earth LiDAR Viewer via client-side <code>#hash</code> (coordinates stay in your browser).
+    </div>
+
+    <div class="detail-scroll">
+      <!-- Pre-Rendered LiDAR Gallery -->
+      <section id="detail-gallery-section" class="detail-section hidden">
+        <div class="detail-section-title">Custom LiDAR Renders &amp; Imagery</div>
+        <div id="detail-gallery" class="render-gallery"></div>
+      </section>
+
+      <!-- Notes -->
+      <section class="detail-section">
+        <div class="detail-section-title">Field &amp; LiDAR Notes</div>
+        <div id="detail-notes" class="detail-notes"></div>
+      </section>
+
+      <!-- Academic Citations -->
+      <section id="detail-citations-section" class="detail-section hidden">
+        <div class="detail-section-title">Historical &amp; Archival Citations</div>
+        <ul id="detail-citations" class="citation-list"></ul>
+      </section>
+
+      <!-- Coordinates & Technical Metadata -->
+      <section class="detail-section">
+        <div class="detail-section-title">Coordinates &amp; Preset</div>
+        <div class="coord-row">
+          <code id="detail-coords"></code>
+          <button id="btn-copy-coords" class="mini-pill" type="button">📋 Copy</button>
+        </div>
+        <div id="detail-preset-meta" class="preset-meta"></div>
+      </section>
+
+      <!-- Local-Only Private Reference Notes (NEVER rendered in read-only bundles) -->
+      <section id="detail-private-section" class="detail-section private-box hidden">
+        <div class="detail-section-title">🔒 Local-Only Private Refs (Stripped on Export)</div>
+        <ul id="detail-private-refs" class="citation-list"></ul>
+      </section>
+
+      <!-- Author Actions (hidden in Read-Only mode) -->
+      <div id="detail-author-actions" class="detail-author-actions hidden">
+        <button id="btn-detail-edit" class="secondary-btn full" type="button">✏ Edit Site Details</button>
+        <button id="btn-detail-delete" class="danger-btn" type="button">🗑 Delete</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Site Editor Modal (Local Author Mode Only) -->
+  <div id="editor-modal" class="modal-backdrop hidden">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <h3 id="editor-modal-title">Edit Earthwork Site</h3>
+        <button id="btn-editor-close" class="icon-btn" type="button">✕</button>
+      </div>
+      <form id="editor-form" class="modal-body">
+        <div class="form-grid-2">
+          <label class="field">
+            <span>Site Name *</span>
+            <input id="ed-name" type="text" required placeholder="e.g. Schwarm / Morris Mound" />
+          </label>
+          <label class="field">
+            <span>OAI / Trinomial ID</span>
+            <input id="ed-oai" type="text" placeholder="e.g. 33Bu55" />
+          </label>
+        </div>
+
+        <div class="form-grid-3">
+          <label class="field">
+            <span>Earthwork Type</span>
+            <select id="ed-type">
+              <option value="mound">Mound</option>
+              <option value="enclosure">Enclosure</option>
+              <option value="hilltop_fort">Hilltop Fortification</option>
+              <option value="effigy">Effigy</option>
+              <option value="earthwork_complex">Earthwork Complex</option>
+              <option value="cemetery">Cemetery / Burial</option>
+              <option value="possible">Possible / Unverified</option>
+              <option value="other">Other Site</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Condition / Status</span>
+            <select id="ed-status">
+              <option value="rediscovered_lidar">Previously Lost — Visible in LiDAR</option>
+              <option value="extant">Extant (Confirmed)</option>
+              <option value="plowed_faint">Plowed / Faint Relief</option>
+              <option value="excavated_destroyed">Excavated / Destroyed</option>
+              <option value="unconfirmed">Unconfirmed / Historical Lead</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Export Visibility</span>
+            <select id="ed-visibility">
+              <option value="private">🔒 Private (Local Only)</option>
+              <option value="researcher">✓ Vetted Researcher Export</option>
+              <option value="public_summary">Open Park / Academic</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="form-grid-4">
+          <label class="field">
+            <span>County</span>
+            <input id="ed-county" type="text" placeholder="Butler" />
+          </label>
+          <label class="field">
+            <span>State</span>
+            <input id="ed-state" type="text" value="OH" />
+          </label>
+          <label class="field">
+            <span>Latitude (WGS84)</span>
+            <input id="ed-lat" type="number" step="0.000001" required />
+          </label>
+          <label class="field">
+            <span>Longitude (WGS84)</span>
+            <input id="ed-lon" type="number" step="0.000001" required />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Field &amp; LiDAR Notes</span>
+          <textarea id="ed-notes" rows="3" placeholder="LiDAR relief observations, condition, excavation history…"></textarea>
+        </label>
+
+        <div class="form-section">
+          <div class="form-section-head">
+            <span>Standard Academic Citations (Kept in Exports)</span>
+            <button id="btn-add-citation" class="mini-pill" type="button">+ Add Citation</button>
+          </div>
+          <div id="ed-citations-list" class="dynamic-rows"></div>
+        </div>
+
+        <div class="form-section">
+          <div class="form-section-head">
+            <span>Custom LiDAR Renders (PNG / JPG / WebP — Stored in <code>renders/</code>)</span>
+            <button id="btn-add-render" class="mini-pill" type="button">+ Attach Image</button>
+          </div>
+          <div id="ed-renders-list" class="dynamic-rows"></div>
+        </div>
+
+        <div class="form-section">
+          <div class="form-section-head">
+            <span>1-Click LiDAR Viewer Preset</span>
+          </div>
+          <div class="form-grid-4">
+            <label class="field">
+              <span>Area Span (ft)</span>
+              <input id="ed-span" type="number" min="1000" max="12000" step="250" value="2500" />
+            </label>
+            <label class="field">
+              <span>Default 2D Relief</span>
+              <select id="ed-hs-mode">
+                <option value="lrm">Local Relief (LRM)</option>
+                <option value="slope">Inverted Slope</option>
+                <option value="hillshade">Classic Hillshade</option>
+                <option value="multidir">Multi-Dir Hillshade</option>
+                <option value="rrim">Red Relief (RRIM)</option>
+                <option value="blend">Hillshade + Slope</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Sun Azimuth (°)</span>
+              <input id="ed-sun-az" type="number" min="0" max="360" value="315" />
+            </label>
+            <label class="field">
+              <span>Sun Altitude (°)</span>
+              <input id="ed-sun-alt" type="number" min="5" max="85" value="30" />
+            </label>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>🔒 Local-Only Private Reference Filenames / PDF Notes (ALWAYS Stripped from Exports)</span>
+          <textarea id="ed-private-refs" rows="2" placeholder="One per line, e.g. private-refs/MacLean_1879_p202.pdf"></textarea>
+        </label>
+
+        <div class="modal-footer">
+          <button id="btn-editor-cancel" class="ghost-btn" type="button">Cancel</button>
+          <button type="submit" class="primary-btn">Save Site</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Export Vetted Researcher Bundle Modal -->
+  <div id="export-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📦 Export Vetted Researcher Bundle</h3>
+        <button id="btn-export-close" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-intro">
+          Packages a <strong>self-contained, read-only offline archive</strong> for direct transfer to vetted anthropology / archaeology researchers—zero public GitHub hosting required.
+        </p>
+
+        <div class="export-checks">
+          <label class="ctrl-check">
+            <input type="checkbox" id="exp-inc-researcher" checked />
+            <span>Include <strong>Vetted Researcher</strong> sites</span>
+          </label>
+          <label class="ctrl-check">
+            <input type="checkbox" id="exp-inc-public" checked />
+            <span>Include <strong>Open Park / Academic</strong> sites</span>
+          </label>
+          <div class="export-guard">
+            🔒 <strong>Private</strong> sites and all <code>private_refs</code> / copyrighted PDFs are strictly excluded from exports.
+          </div>
+        </div>
+
+        <div id="export-summary-box" class="export-summary-box"></div>
+
+        <label class="field">
+          <span>Atlas Title for Export</span>
+          <input id="exp-title" type="text" placeholder="Southwest Ohio Earthworks Research Atlas" />
+        </label>
+
+        <label class="field">
+          <span>3D LiDAR Viewer URL (used when opened over <code>file://</code>)</span>
+          <input id="exp-viewer-url" type="url" value="https://sammerguy.github.io/lidar-bare-earth-viewer/" />
+        </label>
+
+        <label class="field">
+          <span>Academic Stewardship Notice (saved as <code>DATA_STEWARDSHIP_NOTICE.txt</code>)</span>
+          <textarea id="exp-notice" rows="4"></textarea>
+        </label>
+
+        <div class="export-btn-stack">
+          <button id="btn-do-export-zip" class="primary-btn full" type="button">
+            📦 Download Self-Contained Researcher Archive (.zip)
+          </button>
+          <button id="btn-do-export-geojson" class="secondary-btn full" type="button">
+            🗺 Download Sanitized QGIS GeoJSON Only (.geojson)
+          </button>
+        </div>
+        <div id="export-status" class="export-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stewardship Notice Modal -->
+  <div id="notice-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🔒 Site Stewardship &amp; Confidentiality Notice</h3>
+        <button id="btn-notice-close" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <pre id="notice-modal-text" class="notice-pre"></pre>
+        <div class="modal-footer">
+          <button id="btn-notice-ok" class="primary-btn" type="button">Understood</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Render Lightbox -->
+  <div id="lightbox" class="lightbox hidden">
+    <button id="btn-lightbox-close" class="lightbox-close" type="button" title="Close (Esc)">✕</button>
+    <img id="lightbox-img" src="" alt="LiDAR Render" />
+    <div id="lightbox-caption" class="lightbox-caption"></div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Local Offline Leaflet (Zero CDN) -->
+  <script src="./vendor/leaflet/leaflet.js"></script>
+  <!-- Optional Inlined Data Bundle for Zero-Install file:// Researcher Archives (not present in public repo) -->
+  <script src="./data.js" onerror="void 0"></script>
+  <!-- Local-First Atlas Engine (Classic Scripts — works over file://, localhost, and HTTPS) -->
+  <script src="./atlas/schema.js"></script>
+  <script src="./atlas/data-io.js"></script>
+  <script src="./atlas/exporter.js"></script>
+  <script src="./atlas/atlas.js"></script>
+</body>
+</html>

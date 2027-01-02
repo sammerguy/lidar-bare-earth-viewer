@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>LiDAR Bare-Earth Fly-Through Viewer</title>
   <meta name="theme-color" content="#0b1017" />
   <link rel="manifest" href="./manifest.json" />
@@ -18,7 +20,7 @@
   <div id="window-drop-overlay" class="window-drop-overlay hidden">
     <div class="window-drop-card">
       <div class="drop-icon">⬇</div>
-      <div class="window-drop-title">Drop .las tiles to load into scene</div>
+      <div class="window-drop-title">Drop .las / .laz tiles to load into scene</div>
       <div class="window-drop-sub">Multiple tiles stitch automatically in real-world coordinates</div>
     </div>
   </div>
@@ -34,7 +36,7 @@
           <rect x="4" y="4" width="40" height="40" rx="10" stroke-opacity="0.35"/>
         </svg>
       </div>
-      <h1>Drop <code>.las</code> LiDAR files here</h1>
+      <h1>Drop <code>.las</code> / <code>.laz</code> LiDAR files here</h1>
       <p>or <span class="browse-link">click to browse</span> (supports 1–6+ tiles, auto-strips trees &amp; noise)</p>
       <p style="margin-top:6px;font-size:11.5px;color:#6ee7b7;">🔒 100% local in your browser — files never leave your device</p>
 
@@ -62,6 +64,12 @@
         </button>
       </div>
 
+      <div class="hero-mobile-switch" onclick="event.stopPropagation()">
+        <button id="btn-hero-desktop-mode" class="mini-btn" type="button" title="Switch back to Desktop sidebar layout">
+          🖥 Switch back to Desktop UI
+        </button>
+      </div>
+
       <div id="hero-local-files" class="local-files-section hidden" onclick="event.stopPropagation()">
         <div class="local-files-label">Detected in local folder (one-click load):</div>
         <div id="hero-local-chips" class="local-chips"></div>
@@ -70,13 +78,77 @@
   </div>
 
   <!-- Hidden multi-file input shared by hero dropzone & sidebar dropzone -->
-  <input id="file-input" type="file" accept=".las,.LAS" multiple hidden />
+  <input id="file-input" type="file" accept=".las,.LAS,.laz,.LAZ,.geojson,.json" multiple hidden />
 
-  <!-- Top-left sidebar toggle button when collapsed -->
+  <!-- Top-left sidebar toggle button when collapsed (desktop) -->
   <button id="sidebar-open-btn" class="floating-btn hidden" title="Show controls (H)">☰ Controls</button>
 
-  <!-- Main Control Sidebar -->
+  <!-- Desktop top-right viewport quick actions (visible when a scene is loaded) -->
+  <div id="viewport-top-actions" class="viewport-top-actions hidden">
+    <button id="btn-share-spot" class="vp-action-btn hidden" type="button" title="Copy or share direct link to this spot">🔗 Share Spot</button>
+    <button id="btn-close-scene" class="vp-action-btn danger" type="button" title="Close current scene and clear loaded tiles">✕ Close Scene</button>
+  </div>
+
+  <!-- Mobile top bar (shown in mobile UI when a scene is loaded) -->
+  <header id="mobile-top-bar" class="mobile-top-bar hidden">
+    <div class="m-mode-seg" role="tablist" aria-label="View mode">
+      <button id="m-tab-2d" class="m-seg-btn active" type="button">🗺 2D</button>
+      <button id="m-tab-3d" class="m-seg-btn" type="button">✈ 3D</button>
+    </div>
+    <div class="m-top-actions">
+      <button id="m-btn-share" class="m-icon-pill hidden" type="button" aria-label="Share spot link" title="Share Spot">🔗</button>
+      <button id="m-btn-close" class="m-icon-pill danger" type="button" aria-label="Close scene" title="Close Scene">✕</button>
+    </div>
+  </header>
+
+  <!-- Mobile active tool guidance banner -->
+  <div id="mobile-tool-banner" class="mobile-tool-banner hidden">
+    <span id="m-tool-banner-text">Tap terrain to place point</span>
+    <button id="m-tool-banner-done" class="m-banner-done" type="button">Done</button>
+  </div>
+
+  <!-- Mobile on-screen 3D Fly virtual thumb pad + altitude buttons -->
+  <div id="mobile-fly-pad" class="mobile-fly-pad hidden" aria-label="Flight controls">
+    <div id="fly-stick-base" class="fly-stick-base">
+      <div id="fly-stick-knob" class="fly-stick-knob"></div>
+      <span class="fly-stick-hint">MOVE</span>
+    </div>
+    <div class="fly-alt-stack">
+      <button id="btn-fly-up" class="fly-alt-btn" type="button" aria-label="Fly up">▲</button>
+      <button id="btn-fly-down" class="fly-alt-btn" type="button" aria-label="Fly down">▼</button>
+    </div>
+  </div>
+
+  <!-- Mobile floating bottom thumb toolbar -->
+  <nav id="mobile-bottom-bar" class="mobile-bottom-bar hidden" aria-label="Quick actions">
+    <button id="m-btn-map" class="m-nav-btn" type="button">
+      <span class="m-nav-ico">🌎</span>
+      <span class="m-nav-lbl">Map</span>
+    </button>
+    <button id="m-btn-quick" class="m-nav-btn" type="button">
+      <span id="m-quick-ico" class="m-nav-ico">⚡</span>
+      <span id="m-quick-lbl" class="m-nav-lbl">Flip</span>
+    </button>
+    <button id="m-btn-measure" class="m-nav-btn" type="button">
+      <span class="m-nav-ico">📏</span>
+      <span class="m-nav-lbl">Profile</span>
+    </button>
+    <button id="m-btn-pin" class="m-nav-btn" type="button">
+      <span class="m-nav-ico">📍</span>
+      <span class="m-nav-lbl">Pin</span>
+    </button>
+    <button id="m-btn-controls" class="m-nav-btn" type="button">
+      <span class="m-nav-ico">⚙</span>
+      <span class="m-nav-lbl">Controls</span>
+    </button>
+  </nav>
+
+  <!-- Dim backdrop behind mobile bottom sheet -->
+  <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
+
+  <!-- Main Control Sidebar (Desktop) / Collapsible Bottom Sheet (Mobile) -->
   <aside id="sidebar" class="sidebar">
+    <div id="sheet-grab-bar" class="sheet-grab-bar" aria-hidden="true"><span></span></div>
     <div class="sidebar-header">
       <div>
         <div class="app-title-row">
@@ -86,6 +158,7 @@
         <div id="crs-label" class="crs-subtitle">Drop .las tiles to begin</div>
       </div>
       <div class="header-actions">
+        <button id="btn-ui-mode-toggle" class="ui-mode-btn" type="button" title="Switch between Mobile and Desktop UI layout">📱 Mobile</button>
         <button id="btn-install-pwa" class="install-btn hidden" title="Install as standalone offline app">⬇ Install</button>
         <button id="sidebar-close-btn" class="icon-btn" title="Hide panel (H)">✕</button>
       </div>
@@ -93,7 +166,7 @@
 
     <!-- Always-available Drag & Drop Zone -->
     <div id="sidebar-dropzone" class="sidebar-dropzone" tabindex="0" role="button">
-      <div class="sdz-title">+ Drop <code>.las</code> files or click to add</div>
+      <div class="sdz-title">+ Drop <code>.las</code> / <code>.laz</code> files or click to add</div>
       <div class="sdz-sub">Noise &amp; trees stripped automatically</div>
     </div>
 
@@ -167,7 +240,7 @@
         <div class="control-row">
           <label for="sel-surface">Surface</label>
           <select id="sel-surface">
-            <option value="mesh" selected>Solid TIN (FugroViewer)</option>
+            <option value="mesh" selected>Solid TIN Surface</option>
             <option value="hybrid">TIN + Points (Hybrid)</option>
             <option value="points">Points Only (Classic)</option>
           </select>
@@ -176,7 +249,7 @@
         <div class="control-row">
           <label for="sel-color">Color</label>
           <select id="sel-color">
-            <option value="0" selected>FugroViewer Earth (TIN)</option>
+            <option value="0" selected>Classic Earth (TIN)</option>
             <option value="1">Shaded Silver (TIN)</option>
             <option value="2">High-Contrast Relief</option>
             <option value="3">Cividis (Blue-Gold)</option>
@@ -262,6 +335,11 @@
           </button>
           <button id="btn-pin-3d" class="mini-btn" title="Drop GPS waypoint pin on terrain (P)">📍 Pin (P)</button>
           <button id="btn-clear-measure" class="mini-btn hidden" title="Clear measurement">Clear</button>
+        </div>
+        <div id="row-atlas-3d" class="tool-row hidden" style="margin-top:6px;">
+          <button id="btn-atlas-pick-3d" class="mini-btn full" title="Click any mound or feature on the 3D LiDAR surface to capture GPS + screenshot and add it to your local Atlas">
+            📌 Click Terrain → Add to Local Atlas
+          </button>
         </div>
       </section>
       </div><!-- /controls-3d -->
@@ -372,6 +450,11 @@
             </button>
             <button id="btn-blink-2d" class="mini-btn" title="Flip between last two 2D styles (Space)">⚡ Flip (Space)</button>
           </div>
+          <div id="row-atlas-2d" class="tool-row hidden" style="margin-bottom:6px;">
+            <button id="btn-atlas-pick-2d" class="mini-btn full" title="Click any earthwork on the 2D LiDAR relief map to capture GPS + hillshade/LRM crop and send directly to your local Atlas">
+              📌 Click Map → Add to Local Atlas
+            </button>
+          </div>
           <div class="dem-meta" style="margin-bottom:8px;">Right-click map: Fly Here in 3D · Space: Flip style</div>
 
           <div class="section-title">2D View &amp; Export</div>
@@ -391,6 +474,7 @@
         <div class="section-title-row">
           <span class="section-title">Waypoints (<span id="wp-count">0</span>)</span>
           <div class="wp-header-btns">
+            <button id="btn-export-geojson" class="link-btn accent hidden" title="Export waypoints as GeoJSON">GeoJSON</button>
             <button id="btn-export-gpx" class="link-btn accent hidden" title="Export GPX for phone GPS / Gaia / OnX / Avenza">GPX</button>
             <button id="btn-export-kml" class="link-btn accent hidden" title="Export KML for Google Earth">KML</button>
             <button id="btn-clear-wps" class="link-btn hidden" title="Clear all waypoints">Clear</button>
@@ -432,22 +516,39 @@
   <!-- Brief toast pill (for Space style flip, Copy GPS confirmation, etc.) -->
   <div id="status-toast" class="status-toast hidden"></div>
 
+  <!-- Floating loading progress card (shown when sidebar/bottom-sheet is collapsed, e.g. on mobile) -->
+  <div id="floating-progress" class="floating-progress hidden" role="status" aria-live="polite">
+    <div class="progress-top">
+      <span id="fp-name">Loading…</span>
+      <span id="fp-pct">0%</span>
+    </div>
+    <div class="progress-track"><div id="fp-fill" class="progress-fill"></div></div>
+    <div id="fp-status" class="progress-status"></div>
+  </div>
+
   <!-- USGS 3DEP Interactive US Map Streaming Modal -->
   <div id="usgs-modal" class="usgs-modal hidden" role="dialog" aria-modal="true" aria-label="Stream USGS 3DEP Bare-Earth">
     <div class="usgs-card">
       <div class="usgs-header">
         <div>
-          <div class="usgs-title">🌎 Stream Bare-Earth Elevation from USGS 3DEP (1m)</div>
-          <div class="usgs-sub">Pan anywhere in the US, pick your box size, and stream directly—no .las download required</div>
+          <div class="usgs-title">🌎 USGS 3DEP Bare-Earth LiDAR</div>
+          <div class="usgs-sub">Stream raw QL1/QL2 EPT point clouds (sub-foot TIN + trees) or instant 1m DEM anywhere in the US</div>
         </div>
-        <button id="btn-usgs-close" class="icon-btn" title="Close (Esc)">✕</button>
+        <div class="usgs-header-actions">
+          <button id="btn-usgs-desktop-mode" class="mini-btn usgs-desktop-btn" type="button" title="Switch back to Desktop UI">🖥 Desktop</button>
+          <button id="btn-usgs-local-file" class="mini-btn usgs-local-btn" type="button" title="Open a local .las or .laz file from your device">📁 .las/.laz</button>
+          <button id="btn-usgs-close" class="icon-btn" title="Close (Esc)">✕</button>
+        </div>
       </div>
 
       <div class="usgs-toolbar">
-        <form id="usgs-search-form" class="usgs-search-form">
-          <input id="usgs-search-input" type="text" placeholder="Search US place or paste Lat, Lon (e.g. Serpent Mound, OH or 39.766, -84.649)" />
-          <button type="submit" class="mini-btn">Go</button>
-        </form>
+        <div class="usgs-search-wrap">
+          <form id="usgs-search-form" class="usgs-search-form" autocomplete="off">
+            <input id="usgs-search-input" type="text" placeholder="Search US place, town, park, or Lat, Lon…" autocomplete="off" spellcheck="false" />
+            <button type="submit" class="mini-btn">Go</button>
+          </form>
+          <div id="usgs-suggestions" class="usgs-suggestions hidden" role="listbox" aria-label="Search suggestions"></div>
+        </div>
         <div class="usgs-layer-seg">
           <button id="btn-map-sat" type="button" class="mini-btn active">Satellite</button>
           <button id="btn-map-street" type="button" class="mini-btn">Map</button>
@@ -459,31 +560,45 @@
         <div class="usgs-zoom-btns">
           <button id="btn-map-zin" type="button" class="zoom-fab" title="Zoom in">+</button>
           <button id="btn-map-zout" type="button" class="zoom-fab" title="Zoom out">−</button>
+          <button id="btn-map-locate" type="button" class="zoom-fab locate-fab" title="Center on my current GPS location" aria-label="Use my location">📍</button>
         </div>
         <div id="usgs-center-badge" class="usgs-center-badge">39.76660, -84.64930</div>
       </div>
 
       <div class="usgs-footer">
         <div class="usgs-box-picker">
-          <label for="sel-usgs-box">Area size:</label>
-          <select id="sel-usgs-box">
-            <option value="1500">1,500 ft (~0.3 mi · sharpest)</option>
-            <option value="3000" selected>3,000 ft (~0.6 mi · ideal)</option>
-            <option value="6000">6,000 ft (~1.1 mi · wide)</option>
-            <option value="12000">12,000 ft (~2.3 mi · valley)</option>
-          </select>
+          <label class="usgs-field">
+            <span>Source</span>
+            <select id="sel-usgs-source">
+              <option value="ept_ultra" selected>⚡ Raw LiDAR EPT (Ultra)</option>
+              <option value="ept_high">⚡ Raw LiDAR EPT (Fast)</option>
+              <option value="dem_1m">🌎 1m DEM (Instant)</option>
+            </select>
+          </label>
+          <label class="usgs-field">
+            <span>Area</span>
+            <select id="sel-usgs-box">
+              <option value="1500">1,500 ft (~0.3 mi)</option>
+              <option value="3000" selected>3,000 ft (~0.6 mi)</option>
+              <option value="6000">6,000 ft (~1.1 mi)</option>
+              <option value="12000">12,000 ft (~2.3 mi)</option>
+            </select>
+          </label>
         </div>
         <div class="usgs-footer-right">
           <span id="usgs-status-msg" class="usgs-status-msg"></span>
+          <button id="btn-usgs-send-atlas" type="button" class="mini-btn hidden" title="Add the crosshair center coordinate directly to your local Atlas">
+            📌 Add Center to Atlas
+          </button>
           <button id="btn-usgs-load" type="button" class="export-btn primary usgs-load-btn">
-            ⬇ Stream Bare-Earth Area
+            ⬇ Stream Bare-Earth LiDAR
           </button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- FugroViewer-Style Interactive Elevation Cross-Section Profile Drawer -->
+  <!-- Interactive Elevation Cross-Section Profile Drawer -->
   <section id="profile-panel" class="profile-panel hidden">
     <div class="profile-header">
       <div class="profile-title-wrap">

@@ -34,6 +34,7 @@ html, body {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   display: block;
   cursor: grab;
   touch-action: none;
@@ -52,6 +53,7 @@ html, body {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   z-index: 10;
   pointer-events: none;
 }
@@ -314,6 +316,71 @@ html, body {
 
 .install-btn:hover {
   background: rgba(56, 189, 248, 0.32);
+}
+
+.ui-mode-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--panel-border);
+  color: var(--muted);
+  border-radius: 7px;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ui-mode-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.sheet-grab-bar {
+  display: none;
+}
+
+/* Desktop top-right viewport actions (Share Spot & Close Scene) */
+.viewport-top-actions {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  z-index: 34;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vp-action-btn {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.vp-action-btn:hover {
+  border-color: var(--accent);
+  background: rgba(18, 30, 46, 0.94);
+}
+
+.vp-action-btn.danger:hover {
+  border-color: rgba(248, 113, 113, 0.75);
+  color: #fecaca;
+  background: rgba(69, 18, 24, 0.88);
+}
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  background: rgba(4, 8, 14, 0.52);
+  backdrop-filter: blur(2px);
 }
 
 .crs-subtitle {
@@ -697,9 +764,44 @@ html, body {
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
 }
 
+.floating-progress {
+  position: fixed;
+  top: calc(max(14px, env(safe-area-inset-top)) + 56px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  width: min(360px, calc(100vw - 28px));
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: rgba(12, 20, 32, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+}
+
 /* USGS 3DEP Streaming Buttons & Map Picker Modal */
 .hero-usgs-wrap {
   margin-top: 14px;
+}
+
+.hero-mobile-switch {
+  display: none;
+  margin-top: 12px;
+}
+
+.usgs-desktop-btn {
+  display: none;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+
+body.ui-mobile .hero-mobile-switch {
+  display: block;
+}
+
+body.ui-mobile .usgs-desktop-btn {
+  display: inline-flex;
+  align-items: center;
 }
 
 .usgs-launch-btn {
@@ -768,8 +870,21 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--panel-border);
+}
+
+.usgs-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.usgs-local-btn {
+  padding: 5px 10px;
+  white-space: nowrap;
 }
 
 .usgs-title {
@@ -792,10 +907,63 @@ html, body {
   background: rgba(255, 255, 255, 0.02);
 }
 
-.usgs-search-form {
+.usgs-search-wrap {
+  position: relative;
   flex: 1;
+  min-width: 0;
+}
+
+.usgs-search-form {
   display: flex;
   gap: 6px;
+}
+
+.usgs-suggestions {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 95;
+  background: #0f1724;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.usgs-sug-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(148, 178, 214, 0.12);
+  color: var(--text);
+  padding: 9px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.usgs-sug-item:last-child {
+  border-bottom: none;
+}
+
+.usgs-sug-item:hover,
+.usgs-sug-item.active {
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.usgs-sug-main {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.usgs-sug-sub {
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .usgs-search-form input {
@@ -862,6 +1030,17 @@ html, body {
 
 .zoom-fab:hover {
   border-color: var(--accent);
+}
+
+.locate-fab {
+  font-size: 15px;
+  margin-top: 4px;
+}
+
+.usgs-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .usgs-center-badge {
@@ -1163,7 +1342,7 @@ input[type="range"] {
   border: 1px solid rgba(255, 255, 255, 0.18);
 }
 
-.ramp-fugro {
+.ramp-earth {
   background: linear-gradient(to top, #3d5938, #7a944f, #adab6e, #b58f63, #a17563, #b0bab5, #d6dbdb);
 }
 
@@ -1206,10 +1385,10 @@ input[type="range"] {
   color: var(--muted);
 }
 
-/* Measure Readout */
+/* Measure Readout (positioned below top-right Close/Share actions so they never overlap) */
 .measure-box {
   position: fixed;
-  top: 12px;
+  top: 56px;
   right: 14px;
   z-index: 30;
   background: rgba(16, 23, 35, 0.92);
@@ -1359,5 +1538,540 @@ input[type="range"] {
   }
   .hud-hint {
     display: none;
+  }
+}
+
+/* ============================================================================
+   ADAPTIVE MOBILE UI (body.ui-mobile)
+   Full-screen terrain + top mode bar + floating bottom thumb toolbar +
+   collapsible bottom sheet + full-screen USGS picker + virtual 3D fly pad
+   ============================================================================ */
+
+.mobile-top-bar,
+.mobile-bottom-bar,
+.mobile-tool-banner,
+.mobile-fly-pad {
+  display: none;
+}
+
+body.ui-mobile .hud-bar,
+body.ui-mobile #sidebar-open-btn,
+body.ui-mobile #viewport-top-actions {
+  display: none !important;
+}
+
+body.ui-mobile .empty-state {
+  inset: 0;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+}
+
+body.ui-mobile .hero-dropzone {
+  padding: 24px 18px 20px;
+}
+
+body.ui-mobile .hero-dropzone h1 {
+  font-size: 18px;
+}
+
+/* Mobile Top Bar */
+body.ui-mobile .mobile-top-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 34;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(10px, env(safe-area-inset-top)) 12px 8px;
+  pointer-events: none;
+}
+
+body.ui-mobile .m-mode-seg {
+  pointer-events: auto;
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(12, 19, 30, 0.88);
+  border: 1px solid rgba(148, 178, 214, 0.25);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+body.ui-mobile .m-seg-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 8px 15px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 36px;
+}
+
+body.ui-mobile .m-seg-btn.active {
+  background: rgba(56, 189, 248, 0.26);
+  color: #e0f2fe;
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.6);
+}
+
+body.ui-mobile .m-top-actions {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+body.ui-mobile .m-icon-pill {
+  min-width: 40px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(12, 19, 30, 0.88);
+  border: 1px solid rgba(148, 178, 214, 0.25);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.ui-mobile .m-icon-pill.danger {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+/* Mobile Active Tool Banner */
+body.ui-mobile .mobile-tool-banner {
+  position: fixed;
+  top: calc(max(10px, env(safe-area-inset-top)) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 34;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(16, 25, 38, 0.94);
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  max-width: calc(100vw - 24px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(10px);
+}
+
+body.ui-mobile .m-banner-done {
+  background: rgba(251, 191, 36, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  color: #fef3c7;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Mobile Bottom Thumb Toolbar */
+body.ui-mobile .mobile-bottom-bar {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  z-index: 34;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  padding: 5px;
+  border-radius: 16px;
+  background: rgba(12, 19, 30, 0.92);
+  border: 1px solid rgba(148, 178, 214, 0.22);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+body.ui-mobile .m-nav-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 4px 2px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+body.ui-mobile .m-nav-ico {
+  font-size: 17px;
+  line-height: 1.1;
+}
+
+body.ui-mobile .m-nav-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+body.ui-mobile .m-nav-btn.active {
+  background: rgba(251, 191, 36, 0.2);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+}
+
+body.ui-mobile .m-nav-btn.pin-active {
+  background: rgba(52, 211, 153, 0.2);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #d1fae5;
+}
+
+body.ui-mobile .m-nav-btn.accent-active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #e0f2fe;
+}
+
+/* Mobile 3D Fly Virtual Thumb Pad */
+body.ui-mobile .mobile-fly-pad {
+  position: fixed;
+  left: 14px;
+  right: 14px;
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 72px);
+  z-index: 31;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+body.ui-mobile .fly-stick-base {
+  pointer-events: auto;
+  position: relative;
+  width: 102px;
+  height: 102px;
+  border-radius: 50%;
+  background: rgba(12, 19, 30, 0.72);
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  backdrop-filter: blur(8px);
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.ui-mobile .fly-stick-knob {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: rgba(56, 189, 248, 0.42);
+  border: 2px solid #7dd3fc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  transition: transform 0.05s linear;
+}
+
+body.ui-mobile .fly-stick-hint {
+  position: absolute;
+  bottom: 7px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(148, 178, 214, 0.6);
+  pointer-events: none;
+}
+
+body.ui-mobile .fly-alt-stack {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+body.ui-mobile .fly-alt-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(12, 19, 30, 0.8);
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+  font-size: 16px;
+  font-weight: 700;
+  touch-action: none;
+  cursor: pointer;
+}
+
+body.ui-mobile .fly-alt-btn:active {
+  background: rgba(56, 189, 248, 0.35);
+}
+
+/* Mobile Collapsible Bottom Sheet (reuses #sidebar) */
+body.ui-mobile .sidebar {
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  max-height: 78dvh;
+  z-index: 42;
+  border-radius: 20px 20px 0 0;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  background: rgba(12, 18, 28, 0.96);
+  box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.68);
+}
+
+body.ui-mobile .sheet-grab-bar {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 2px;
+  cursor: pointer;
+}
+
+body.ui-mobile .sheet-grab-bar span {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 178, 214, 0.38);
+}
+
+body.ui-mobile .sidebar-scroll {
+  -webkit-overflow-scrolling: touch;
+  padding: 8px 16px 20px;
+}
+
+body.ui-mobile .icon-btn {
+  width: 36px;
+  height: 36px;
+  font-size: 16px;
+}
+
+body.ui-mobile select {
+  font-size: 14px;
+  padding: 7px 10px;
+  max-width: 62%;
+}
+
+body.ui-mobile .mini-btn,
+body.ui-mobile .seg-btn,
+body.ui-mobile .ws-tab,
+body.ui-mobile .export-btn {
+  min-height: 38px;
+  font-size: 13px;
+}
+
+body.ui-mobile .toggle-row {
+  min-height: 34px;
+  font-size: 13.5px;
+}
+
+body.ui-mobile .toggle-row input[type="checkbox"] {
+  width: 19px;
+  height: 19px;
+}
+
+body.ui-mobile input[type="range"] {
+  height: 22px;
+}
+
+/* Mobile Legend, Measure Box, Toast & Profile Panel */
+body.ui-mobile .legend {
+  right: 8px;
+  padding: 6px 5px;
+  top: 46%;
+}
+
+body.ui-mobile .legend-bar {
+  width: 10px;
+  height: 112px;
+}
+
+body.ui-mobile .legend-val {
+  font-size: 9.5px;
+}
+
+body.ui-mobile .measure-box {
+  top: calc(max(10px, env(safe-area-inset-top)) + 56px);
+  left: 10px;
+  right: 10px;
+  max-width: none;
+  font-size: 11.5px;
+}
+
+body.ui-mobile .status-toast {
+  top: calc(max(10px, env(safe-area-inset-top)) + 56px);
+  max-width: calc(100vw - 24px);
+  text-align: center;
+  font-size: 12px;
+}
+
+body.ui-mobile .profile-panel {
+  left: 8px !important;
+  right: 8px;
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 68px);
+  height: 196px;
+}
+
+body.ui-mobile .profile-header {
+  padding: 6px 10px;
+  gap: 6px;
+}
+
+body.ui-mobile .profile-stats {
+  gap: 6px;
+  font-size: 10.5px;
+}
+
+/* Mobile Full-Screen USGS 3DEP Map Picker */
+body.ui-mobile .usgs-modal {
+  padding: 0;
+  background: #0b1017;
+}
+
+body.ui-mobile .usgs-card {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  border-radius: 0;
+  border: none;
+}
+
+body.ui-mobile .usgs-header {
+  padding: max(10px, env(safe-area-inset-top)) 12px 8px;
+}
+
+body.ui-mobile .usgs-title {
+  font-size: 14px;
+}
+
+body.ui-mobile .usgs-sub {
+  display: none;
+}
+
+body.ui-mobile .usgs-toolbar {
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+body.ui-mobile .usgs-search-wrap {
+  flex: 1 1 100%;
+}
+
+body.ui-mobile .usgs-search-form input {
+  font-size: 16px;
+  padding: 9px 11px;
+  min-height: 40px;
+}
+
+body.ui-mobile .usgs-layer-seg {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+body.ui-mobile .zoom-fab {
+  width: 42px;
+  height: 42px;
+  font-size: 20px;
+}
+
+body.ui-mobile .usgs-footer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 12px max(12px, env(safe-area-inset-bottom));
+}
+
+body.ui-mobile .usgs-box-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+body.ui-mobile .usgs-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  font-size: 11px;
+}
+
+body.ui-mobile .usgs-field select {
+  max-width: 100%;
+  width: 100%;
+  font-size: 13px;
+  padding: 7px 8px;
+}
+
+body.ui-mobile .usgs-footer-right {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+body.ui-mobile .usgs-status-msg {
+  text-align: center;
+}
+
+body.ui-mobile .usgs-load-btn {
+  width: 100%;
+  min-height: 44px;
+  font-size: 14px;
+}
+
+/* Mobile Landscape Adaptation (keep viewport open on short screens) */
+@media (max-height: 500px) and (orientation: landscape) {
+  body.ui-mobile .sidebar {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: auto;
+    width: min(340px, 84vw);
+    max-height: 100dvh;
+    border-radius: 0 18px 18px 0;
+    border-right: 1px solid var(--panel-border);
+  }
+  body.ui-mobile .mobile-bottom-bar {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(440px, calc(100vw - 24px));
+  }
+  body.ui-mobile .usgs-toolbar {
+    flex-wrap: nowrap;
+  }
+  body.ui-mobile .usgs-search-wrap {
+    flex: 1;
+  }
+  body.ui-mobile .usgs-layer-seg {
+    width: auto;
+    display: flex;
+  }
+  body.ui-mobile .usgs-footer {
+    flex-direction: row;
+    align-items: center;
+  }
+  body.ui-mobile .usgs-box-picker {
+    flex: 1;
+  }
+  body.ui-mobile .usgs-footer-right {
+    flex-direction: row;
+    align-items: center;
+  }
+  body.ui-mobile .usgs-load-btn {
+    width: auto;
   }
 }

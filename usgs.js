@@ -266,7 +266,7 @@ async function parseFloat32Tiff(buf) {
 
 // ---- Fetch USGS 3DEP 1-Meter Bare-Earth Elevation & Build Viewer Tile Payload ----
 
-export async function fetchUsgs3depTile({ lat, lon, boxFeet, tileId, onStatus }) {
+export async function fetchUsgs3depTile({ lat, lon, boxFeet, tileId, isMobile = false, onStatus }) {
   const t0 = performance.now();
   const halfGroundM = (boxFeet * FT_TO_M) * 0.5;
   const cosLat = Math.max(0.1, Math.cos(lat * DEG2RAD));
@@ -278,9 +278,10 @@ export async function fetchUsgs3depTile({ lat, lon, boxFeet, tileId, onStatus })
   const minMy = centerM.y - halfMerc;
   const maxMy = centerM.y + halfMerc;
 
-  // Pick crisp native ~1m/px resolution capped cleanly at 1600px
+  // Pick crisp native ~1m/px resolution capped cleanly (1152px mobile, 1600px desktop)
   const groundM = boxFeet * FT_TO_M;
-  const pxSize = Math.max(320, Math.min(1600, Math.round(groundM / 1.0)));
+  const maxPx = isMobile ? 1152 : 1600;
+  const pxSize = Math.max(320, Math.min(maxPx, Math.round(groundM / 1.0)));
 
   const params = new URLSearchParams({
     bbox: `${minMx.toFixed(2)},${minMy.toFixed(2)},${maxMx.toFixed(2)},${maxMy.toFixed(2)}`,
@@ -757,27 +758,139 @@ export class UsgsMapPicker {
   }
 }
 
+function parseCoordQuery(q) {
+  const coordMatch = q.match(/^([-+]?\d+(?:\.\d+)?)\s*[,\s]\s*([-+]?\d+(?:\.\d+)?)$/);
+  if (!coordMatch) return null;
+  const lat = parseFloat(coordMatch[1]);
+  const lon = parseFloat(coordMatch[2]);
+  if (lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+    return {
+      lat,
+      lon,
+      label: `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+      sub: "WGS84 Coordinates",
+    };
+  }
+  return null;
+}
+
+async function queryArcGisGeocode(q, limit = 6, signal) {
+  const params = new URLSearchParams({
+    SingleLine: q,
+    sourceCountry: "USA",
+    outFields: "Match_addr,PlaceName,City,RegionAbbr,Type",
+    maxLocations: String(limit),
+    f: "json",
+  });
+  const resp = await fetch(
+    `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?${params}`,
+    { signal }
+  );
+  if (!resp.ok) throw new Error(`ArcGIS HTTP ${resp.status}`);
+  const data = await resp.json();
+  const cands = Array.isArray(data?.candidates) ? data.candidates : [];
+  const out = [];
+  const seen = new Set();
+  for (const c of cands) {
+    const lat = Number(c?.location?.y);
+    const lon = Number(c?.location?.x);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const addr = String(c.address || c?.attributes?.Match_addr || "").trim();
+    if (!addr) continue;
+    const key = `${addr.toLowerCase()}|${lat.toFixed(3)}|${lon.toFixed(3)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const a = c.attributes || {};
+    const subParts = [a.Type, a.City && !addr.includes(a.City) ? a.City : "", a.RegionAbbr && !addr.includes(a.RegionAbbr) ? a.RegionAbbr : ""].filter(Boolean);
+    out.push({
+      lat,
+      lon,
+      label: addr,
+      sub: subParts.join(" · ") || `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+    });
+  }
+  return out;
+}
+
+async function queryPhotonGeocode(q, limit = 6, signal) {
+  const params = new URLSearchParams({
+    q,
+    limit: String(limit),
+    lang: "en",
+    bbox: "-179.15,18.91,-66.95,71.39",
+  });
+  const resp = await fetch(`https://photon.komoot.io/api/?${params}`, { signal });
+  if (!resp.ok) throw new Error(`Photon HTTP ${resp.status}`);
+  const data = await resp.json();
+  const feats = Array.isArray(data?.features) ? data.features : [];
+  const out = [];
+  for (const f of feats) {
+    const coords = f?.geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2) continue;
+    const lon = Number(coords[0]);
+    const lat = Number(coords[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const p = f.properties || {};
+    const name = p.name || p.street || p.city || "";
+    const parts = [name, p.city && p.city !== name ? p.city : "", p.county && !p.city ? p.county : "", p.state].filter(Boolean);
+    if (parts.length === 0) continue;
+    out.push({
+      lat,
+      lon,
+      label: parts.join(", "),
+      sub: p.osm_value || p.type || `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+    });
+  }
+  return out;
+}
+
+async function queryNominatimGeocode(q, limit = 5, signal) {
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=${limit}&countrycodes=us&q=${encodeURIComponent(q)}`;
+  const resp = await fetch(url, { signal });
+  if (!resp.ok) throw new Error(`Search failed (HTTP ${resp.status})`);
+  const arr = await resp.json();
+  if (!Array.isArray(arr)) return [];
+  return arr.map((item) => {
+    const lat = parseFloat(item.lat);
+    const lon = parseFloat(item.lon);
+    const parts = String(item.display_name || q).split(",").map((s) => s.trim());
+    return {
+      lat,
+      lon,
+      label: parts.slice(0, 3).join(", "),
+      sub: parts.slice(3, 5).join(", ") || `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+    };
+  });
+}
+
+export async function geocodeSuggest(query, signal) {
+  const q = query.trim();
+  if (!q || q.length < 2) return [];
+  const coord = parseCoordQuery(q);
+  if (coord) return [coord];
+
+  try {
+    const arc = await queryArcGisGeocode(q, 6, signal);
+    if (arc.length > 0) return arc;
+  } catch (err) {
+    if (err && err.name === "AbortError") throw err;
+  }
+
+  try {
+    const ph = await queryPhotonGeocode(q, 6, signal);
+    if (ph.length > 0) return ph;
+  } catch (err) {
+    if (err && err.name === "AbortError") throw err;
+  }
+
+  return await queryNominatimGeocode(q, 5, signal);
+}
+
 export async function geocodeSearch(query) {
   const q = query.trim();
   if (!q) return null;
-  // Direct Lat, Lon input (e.g., "39.7666, -84.6493")
-  const coordMatch = q.match(/^([-+]?\d+(?:\.\d+)?)\s*[,\s]\s*([-+]?\d+(?:\.\d+)?)$/);
-  if (coordMatch) {
-    const lat = parseFloat(coordMatch[1]);
-    const lon = parseFloat(coordMatch[2]);
-    if (lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
-      return { lat, lon, label: `${lat.toFixed(5)}, ${lon.toFixed(5)}` };
-    }
-  }
-  // Free OpenStreetMap Nominatim lookup (US-biased)
-  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${encodeURIComponent(q)}`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Search failed (HTTP ${resp.status})`);
-  const arr = await resp.json();
-  if (!arr || arr.length === 0) return null;
-  return {
-    lat: parseFloat(arr[0].lat),
-    lon: parseFloat(arr[0].lon),
-    label: arr[0].display_name || q,
-  };
+  const coord = parseCoordQuery(q);
+  if (coord) return coord;
+  const list = await geocodeSuggest(q);
+  return list.length > 0 ? list[0] : null;
 }

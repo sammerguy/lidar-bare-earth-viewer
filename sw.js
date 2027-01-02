@@ -5,10 +5,11 @@
 //  - Network-First with Cache Fallback for the app shell so updates arrive immediately online
 //    and the installed PWA works 100% offline.
 
-const CACHE_NAME = "lidar-viewer-shell-v10";
+const CACHE_NAME = "lidar-viewer-shell-v16";
 const APP_SHELL = [
   "./",
   "./index.html",
+  "./atlas.html",
   "./styles.css",
   "./app.js",
   "./camera.js",
@@ -18,7 +19,17 @@ const APP_SHELL = [
   "./geo.js",
   "./cache.js",
   "./usgs.js",
+  "./ept.js",
   "./las-worker.js",
+  "./atlas/atlas.css",
+  "./atlas/schema.js",
+  "./atlas/data-io.js",
+  "./atlas/exporter.js",
+  "./atlas/atlas.js",
+  "./vendor/leaflet/leaflet.js",
+  "./vendor/leaflet/leaflet.css",
+  "./vendor/laz-perf/laz-perf.js",
+  "./vendor/laz-perf/laz-perf.wasm",
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
@@ -51,8 +62,12 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept local API or large Range-streamed .las endpoints
-  if (url.pathname.includes("/api/") || url.pathname.includes("/local-las/")) {
+  // Never intercept local API, local private atlas data, or large Range-streamed .las endpoints
+  if (
+    url.pathname.includes("/api/") ||
+    url.pathname.includes("/local-las/") ||
+    url.pathname.includes("/local-data/")
+  ) {
     return;
   }
 
